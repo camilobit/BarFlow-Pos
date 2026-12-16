@@ -37,6 +37,50 @@ export async function listarProductos(negocioId, { categoriaId, barraId, soloAct
   return data;
 }
 
+// "Controla inventario por unidad": el producto ES la unidad de stock
+// (una botella, una lata...). Se enlaza con un insumo "gemelo" (receta de
+// 1 producto = 1 unidad) para reutilizar todo el sistema de stock por
+// barra. Es IDEMPOTENTE: si el producto ya tiene receta no la toca, y si
+// ya existe un insumo con ese nombre lo reutiliza en vez de duplicarlo —
+// por eso sirve tanto al crear como al editar un producto existente.
+async function vincularInventarioUnidad(negocioId, producto) {
+  const { data: recetaActual } = await supabaseAdmin
+    .from('producto_insumos')
+    .select('id, insumo_id')
+    .eq('producto_id', producto.id);
+  if (recetaActual && recetaActual.length) {
+    return { yaVinculado: true, insumo_id: recetaActual[0].insumo_id };
+  }
+
+  const { data: existente } = await supabaseAdmin
+    .from('insumos')
+    .select('*')
+    .eq('negocio_id', negocioId)
+    .ilike('nombre', producto.nombre.trim())
+    .limit(1)
+    .maybeSingle();
+
+  let insumo = existente;
+  if (!insumo) {
+    const { data, error } = await supabaseAdmin
+      .from('insumos')
+      .insert({ negocio_id: negocioId, nombre: producto.nombre.trim(), unidad: 'unidad', costo_unitario: producto.costo || 0 })
+      .select()
+      .single();
+    if (error) throw new AppError('No se pudo crear el insumo del inventario.', 500, error.message);
+    insumo = data;
+  } else if (!insumo.activo) {
+    await supabaseAdmin.from('insumos').update({ activo: true }).eq('id', insumo.id);
+  }
+
+  const { error: errorReceta } = await supabaseAdmin
+    .from('producto_insumos')
+    .insert({ producto_id: producto.id, insumo_id: insumo.id, cantidad: 1 });
+  if (errorReceta) throw new AppError('No se pudo enlazar el producto con el inventario.', 500, errorReceta.message);
+
+  return { yaVinculado: false, insumo_id: insumo.id, insumo };
+}
+
 export async function crearProducto(negocioId, payload) {
   const { ingredientes, controla_inventario_unidad, ...producto } = payload;
 
@@ -54,26 +98,9 @@ export async function crearProducto(negocioId, payload) {
     .single();
   if (error) throw new AppError('No se pudo crear el producto.', 500, error.message);
 
-  // "Controla inventario por unidad": el producto ES la unidad de stock
-  // (una botella, una lata...). Creamos automáticamente el insumo gemelo
-  // y la receta "1 producto = 1 unidad de ese insumo", para reutilizar
-  // TODO el sistema de asignación de stock por barra que ya existe —
-  // sin esto, el admin no tendría dónde asignar cuántas botellas van a
-  // cada barra.
   if (controla_inventario_unidad) {
-    const { data: insumo, error: errorInsumo } = await supabaseAdmin
-      .from('insumos')
-      .insert({ negocio_id: negocioId, nombre: producto.nombre, unidad: 'unidad', costo_unitario: producto.costo || 0 })
-      .select()
-      .single();
-    if (errorInsumo) throw new AppError('Producto creado pero falló el inventario asociado.', 500, errorInsumo.message);
-
-    const { error: errorReceta } = await supabaseAdmin
-      .from('producto_insumos')
-      .insert({ producto_id: data.id, insumo_id: insumo.id, cantidad: 1 });
-    if (errorReceta) throw new AppError('Producto creado pero falló el inventario asociado.', 500, errorReceta.message);
-
-    return { ...data, insumo_generado: insumo };
+    const vinculo = await vincularInventarioUnidad(negocioId, data);
+    return { ...data, insumo_generado: vinculo.insumo || null };
   }
 
   if (ingredientes && ingredientes.length) {
@@ -114,7 +141,7 @@ export async function crearProductosMasivo(negocioId, filas) {
 }
 
 export async function actualizarProducto(productoId, payload) {
-  const { ingredientes, ...producto } = payload;
+  const { ingredientes, controla_inventario_unidad, ...producto } = payload;
 
   if (ingredientes && ingredientes.length) {
     const costoCalculado = await calcularCostoDesdeReceta(ingredientes);
@@ -128,6 +155,12 @@ export async function actualizarProducto(productoId, payload) {
     .select()
     .single();
   if (error) throw new AppError('No se pudo actualizar el producto.', 500, error.message);
+
+  // Enlazar un producto YA existente con el inventario (antes solo se
+  // podía al crearlo). No toca recetas que ya existan.
+  if (controla_inventario_unidad && ingredientes === undefined) {
+    await vincularInventarioUnidad(data.negocio_id, data);
+  }
 
   if (ingredientes) {
     await supabaseAdmin.from('producto_insumos').delete().eq('producto_id', productoId);
@@ -233,14 +266,47 @@ export async function listarInsumos(negocioId) {
   return data;
 }
 
+// Si viene `producto` ({ precio, categoria_id?, barra_id? }) se crea además
+// el producto vendible ya enlazado a este insumo (1 producto = 1 unidad),
+// para poder crear un producto directamente desde Inventario sin quedar
+// desconectado.
 export async function crearInsumo(negocioId, payload) {
+  const { producto, ...datosInsumo } = payload;
+
   const { data, error } = await supabaseAdmin
     .from('insumos')
-    .insert({ ...payload, negocio_id: negocioId })
+    .insert({ ...datosInsumo, negocio_id: negocioId })
     .select()
     .single();
   if (error) throw new AppError('No se pudo crear el insumo.', 500, error.message);
-  return data;
+
+  if (!producto) return data;
+
+  const precio = Number(producto.precio);
+  if (!Number.isFinite(precio) || precio < 0) {
+    throw new AppError('Insumo creado, pero el precio del producto no es válido. Créalo desde Productos.', 422);
+  }
+
+  const { data: prod, error: errorProd } = await supabaseAdmin
+    .from('productos')
+    .insert({
+      negocio_id: negocioId,
+      nombre: data.nombre,
+      precio,
+      costo: data.costo_unitario || 0,
+      categoria_id: producto.categoria_id || null,
+      barra_id: producto.barra_id || null,
+    })
+    .select()
+    .single();
+  if (errorProd) throw new AppError('Insumo creado, pero no se pudo crear el producto.', 500, errorProd.message);
+
+  const { error: errorReceta } = await supabaseAdmin
+    .from('producto_insumos')
+    .insert({ producto_id: prod.id, insumo_id: data.id, cantidad: 1 });
+  if (errorReceta) throw new AppError('Insumo y producto creados, pero falló el enlace entre ambos.', 500, errorReceta.message);
+
+  return { ...data, producto_generado: prod };
 }
 
 // Si el insumo ya está en la receta de algún producto, borrarlo de verdad

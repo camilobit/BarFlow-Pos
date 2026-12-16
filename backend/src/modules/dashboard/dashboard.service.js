@@ -11,9 +11,18 @@ function inicioDe(periodo) {
   return fecha.toISOString();
 }
 
-export async function resumenVentas(negocioId) {
+// Las cifras de ventas salen de los MOVIMIENTOS DE CAJA (venta + ingreso),
+// la misma fuente que usan el cierre y el historial de Caja. Así el total
+// del panel del admin coincide siempre con lo que muestran las cajas — antes
+// se calculaba desde pedidos con otra ventana de tiempo y los números no
+// cuadraban.
+//
+// turno: { desde, hasta } (ISO) — el "turno actual" calculado por el
+// navegador con el horario del negocio. Sin él, cae al día calendario.
+export async function resumenVentas(negocioId, turno = {}) {
+  const hoyDesde = turno.desde || inicioDe('dia');
   const [dia, semana, mes, anio] = await Promise.all([
-    totalVentasDesde(negocioId, inicioDe('dia')),
+    totalVentasDesde(negocioId, hoyDesde, turno.hasta),
     totalVentasDesde(negocioId, inicioDe('semana')),
     totalVentasDesde(negocioId, inicioDe('mes')),
     totalVentasDesde(negocioId, inicioDe('anio')),
@@ -21,16 +30,22 @@ export async function resumenVentas(negocioId) {
   return { hoy: dia, semana, mes, anio };
 }
 
-async function totalVentasDesde(negocioId, desdeISO) {
-  const { data, error } = await supabaseAdmin
-    .from('pedidos')
-    .select('total')
+async function totalVentasDesde(negocioId, desdeISO, hastaISO) {
+  let query = supabaseAdmin
+    .from('movimientos_caja')
+    .select('monto, pedido_id')
     .eq('negocio_id', negocioId)
-    .eq('estado', 'pagado')
-    .gte('cerrado_at', desdeISO);
+    .in('tipo', ['venta', 'ingreso'])
+    .gte('created_at', desdeISO);
+  if (hastaISO) query = query.lte('created_at', hastaISO);
+  const { data, error } = await query;
   if (error) throw new AppError('No se pudo calcular las ventas.', 500, error.message);
-  const total = data.reduce((sum, p) => sum + Number(p.total), 0);
-  return { total, numPedidos: data.length, ticketPromedio: data.length ? total / data.length : 0 };
+
+  const total = data.reduce((sum, m) => sum + Number(m.monto), 0);
+  // Un pedido pagado con varios métodos genera varios movimientos: se
+  // cuenta una sola vez como pedido.
+  const numPedidos = new Set(data.filter((m) => m.pedido_id).map((m) => m.pedido_id)).size;
+  return { total, numPedidos, ticketPromedio: numPedidos ? total / numPedidos : 0 };
 }
 
 export async function productosMasVendidos(negocioId, limite = 10) {
@@ -69,23 +84,27 @@ export async function ventasPorMesero(negocioId, desdeISO, hastaISO, barraId) {
   return Object.values(agrupado).sort((a, b) => b.total - a.total);
 }
 
+// Ventas por barra = lo cobrado en la caja de cada barra (misma cifra que
+// ve el admin en Caja), no la suma de ítems — esa ignoraba descuentos,
+// propinas y recargos de tarjeta.
 export async function ventasPorBarra(negocioId, desdeISO, hastaISO) {
   let query = supabaseAdmin
-    .from('pedido_items')
-    .select('cantidad, precio_unitario, barra:barras(id, nombre), pedido:pedidos!inner(negocio_id, estado, cerrado_at)')
-    .eq('pedido.negocio_id', negocioId)
-    .eq('pedido.estado', 'pagado')
-    .gte('pedido.cerrado_at', desdeISO || inicioDe('mes'));
-  if (hastaISO) query = query.lte('pedido.cerrado_at', hastaISO);
+    .from('movimientos_caja')
+    .select('monto, caja:cajas!inner(barra_id, barra:barras(id, nombre))')
+    .eq('negocio_id', negocioId)
+    .in('tipo', ['venta', 'ingreso'])
+    .gte('created_at', desdeISO || inicioDe('mes'));
+  if (hastaISO) query = query.lte('created_at', hastaISO);
 
   const { data, error } = await query;
   if (error) throw new AppError('No se pudo calcular ventas por barra.', 500, error.message);
 
   const agrupado = {};
-  for (const it of data) {
-    const key = it.barra?.id || 'sin_barra';
-    if (!agrupado[key]) agrupado[key] = { barra: it.barra, total: 0 };
-    agrupado[key].total += Number(it.cantidad) * Number(it.precio_unitario);
+  for (const m of data) {
+    const barra = m.caja?.barra || null;
+    const key = barra?.id || 'sin_barra';
+    if (!agrupado[key]) agrupado[key] = { barra, total: 0 };
+    agrupado[key].total += Number(m.monto);
   }
   return Object.values(agrupado).sort((a, b) => b.total - a.total);
 }

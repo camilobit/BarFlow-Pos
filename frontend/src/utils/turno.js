@@ -11,6 +11,9 @@ export function rangoDeTurno(fechaISO, negocioConfig) {
   const turnoInicio = negocioConfig?.turno_inicio || '18:00';
   const turnoFin = negocioConfig?.turno_fin || '08:00';
 
+  // Se arman como hora LOCAL del navegador y se convierten a ISO (UTC). Si se
+  // enviaran como texto "ingenuo" el servidor (que corre en UTC) los leería
+  // corridos varias horas y el turno quedaría mal recortado.
   const desde = `${fechaISO}T${turnoInicio}:00`;
 
   // El cierre cae en el día calendario SIGUIENTE (la madrugada del
@@ -20,5 +23,20 @@ export function rangoDeTurno(fechaISO, negocioConfig) {
   const fechaSiguienteISO = fechaSiguiente.toISOString().slice(0, 10);
   const hasta = `${fechaSiguienteISO}T${turnoFin}:00`;
 
-  return { desde, hasta };
+  return { desde: new Date(desde).toISOString(), hasta: new Date(hasta).toISOString() };
+}
+
+
+// El turno "de ahora": si ya pasó la hora de inicio, es el turno de hoy;
+// si todavía es madrugada o mañana (antes del inicio), es el que arrancó
+// ayer — así "ventas de hoy" coincide con lo que muestran las cajas.
+export function turnoActual(negocioConfig, ahora = new Date()) {
+  const turnoInicio = negocioConfig?.turno_inicio || '18:00';
+  const [h, m] = turnoInicio.split(':').map(Number);
+  const base = new Date(ahora);
+  if (base.getHours() * 60 + base.getMinutes() < h * 60 + m) base.setDate(base.getDate() - 1);
+  const y = base.getFullYear();
+  const mm = String(base.getMonth() + 1).padStart(2, '0');
+  const dd = String(base.getDate()).padStart(2, '0');
+  return rangoDeTurno(`${y}-${mm}-${dd}`, negocioConfig);
 }

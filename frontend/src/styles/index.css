@@ -187,3 +187,42 @@
     display: none !important;
   }
 }
+
+/* Vale de despacho (impresora térmica 58/80 mm). En pantalla queda fuera de
+   la vista; al imprimir es lo único visible. */
+.vale-imprimible {
+  position: fixed;
+  left: -9999px;
+  top: 0;
+  background: #fff;
+  color: #000;
+  font-family: 'Courier New', ui-monospace, monospace;
+  font-size: 12px;
+  line-height: 1.3;
+  padding: 0;
+}
+.vale-centro { text-align: center; }
+.vale-negocio { font-size: 15px; font-weight: 800; }
+.vale-subtitulo { font-weight: 800; letter-spacing: 0.04em; margin-bottom: 4px; }
+.vale-linea { border: 0; border-top: 1px dashed #000; margin: 6px 0; }
+.vale-cuenta-etiqueta { font-size: 10px; text-align: center; }
+.vale-cuenta { font-size: 22px; font-weight: 900; text-align: center; line-height: 1.1; margin: 2px 0 4px; word-break: break-word; }
+.vale-item { margin-bottom: 5px; }
+.vale-item-linea { display: flex; gap: 6px; align-items: baseline; }
+.vale-cant { font-size: 20px; font-weight: 900; min-width: 26px; }
+.vale-prod { font-size: 14px; font-weight: 800; word-break: break-word; }
+.vale-nota { font-size: 12px; font-weight: 700; margin-left: 4px; }
+.vale-total { font-weight: 800; }
+.vale-firma { margin-top: 10px; }
+.vale-pie { margin-top: 8px; }
+@media print {
+  #vale-imprimible,
+  #vale-imprimible * {
+    visibility: visible;
+  }
+  #vale-imprimible {
+    position: absolute;
+    left: 0;
+    top: 0;
+  }
+}

@@ -7,12 +7,13 @@ import ConfirmDialog from '../../components/common/ConfirmDialog.jsx';
 import { useConfirm } from '../../hooks/useConfirm.js';
 import { SkeletonLista } from '../../components/common/Skeleton.jsx';
 
-const FORM_VACIO = { nombre: '', unidad: 'unidad', costo_unitario: '' };
+const FORM_VACIO = { nombre: '', unidad: 'unidad', costo_unitario: '', venderComoProducto: false, precio: '', categoria_id: '', barra_id: '' };
 const FORM_ASIGNAR = { barra_id: '', cantidad: '', stock_minimo: '' };
 
 export default function AdminInventarioPage() {
   const [insumos, setInsumos] = useState(null);
   const [barras, setBarras] = useState([]);
+  const [categorias, setCategorias] = useState([]);
   const [expandido, setExpandido] = useState(null);
   const [modalAbierto, setModalAbierto] = useState(false);
   const [modalHistorial, setModalHistorial] = useState(false);
@@ -23,7 +24,8 @@ export default function AdminInventarioPage() {
   const { confirmar, estaAbierto, opciones, onConfirmar, onCancelar } = useConfirm();
 
   const cargar = useCallback(async () => {
-    const [ins, brs] = await Promise.all([productosApi.insumos(), barrasApi.listar()]);
+    const [ins, brs, cats] = await Promise.all([productosApi.insumos(), barrasApi.listar(), productosApi.categorias().catch(() => [])]);
+    setCategorias(cats);
     setInsumos(ins);
     setBarras(brs);
   }, []);
@@ -38,8 +40,16 @@ export default function AdminInventarioPage() {
   async function crearInsumo(e) {
     e.preventDefault();
     try {
-      await productosApi.crearInsumo({ ...form, costo_unitario: Number(form.costo_unitario) || 0 });
-      toast.success('Insumo creado. Ahora asígnale stock a cada barra.');
+      const { venderComoProducto, precio, categoria_id, barra_id, ...datosInsumo } = form;
+      const payload = { ...datosInsumo, costo_unitario: Number(form.costo_unitario) || 0 };
+      if (venderComoProducto) {
+        if (!(Number(precio) >= 0) || precio === '') return toast.error('Indica el precio de venta del producto.');
+        payload.producto = { precio: Number(precio), categoria_id: categoria_id || null, barra_id: barra_id || null };
+      }
+      await productosApi.crearInsumo(payload);
+      toast.success(venderComoProducto
+        ? 'Insumo y producto creados y enlazados. Ahora asígnale stock a cada barra.'
+        : 'Insumo creado. Ahora asígnale stock a cada barra.');
       setModalAbierto(false);
       setForm(FORM_VACIO);
       cargar();
@@ -266,6 +276,42 @@ export default function AdminInventarioPage() {
               <input type="number" min="0" className="input" value={form.costo_unitario} onChange={(e) => setForm({ ...form, costo_unitario: e.target.value })} />
               <p className="mt-1 text-xs text-mist-500">Se usa para calcular el costo automático de los productos que lo lleven en su receta.</p>
             </div>
+            <label className="flex items-start gap-2.5 rounded-xl bg-mist-50 p-3">
+              <input
+                type="checkbox" className="mt-0.5 h-4 w-4 rounded border-mist-300"
+                checked={form.venderComoProducto}
+                onChange={(e) => setForm({ ...form, venderComoProducto: e.target.checked })}
+              />
+              <span className="text-xs text-ink-800">
+                <span className="font-semibold text-ink-900">También venderlo como producto</span>
+                <br />
+                Crea en Productos un producto con este mismo nombre, enlazado a este inventario (1 venta = 1 unidad).
+              </span>
+            </label>
+            {form.venderComoProducto && (
+              <div className="space-y-3 rounded-xl border border-mist-200 p-3">
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-mist-500">Precio de venta</label>
+                  <input type="number" min="0" required className="input" value={form.precio} onChange={(e) => setForm({ ...form, precio: e.target.value })} />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-mist-500">Categoría</label>
+                    <select className="input" value={form.categoria_id} onChange={(e) => setForm({ ...form, categoria_id: e.target.value })}>
+                      <option value="">Sin categoría</option>
+                      {categorias.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-mist-500">Barra</label>
+                    <select className="input" value={form.barra_id} onChange={(e) => setForm({ ...form, barra_id: e.target.value })}>
+                      <option value="">Sin barra</option>
+                      {barras.map((b) => <option key={b.id} value={b.id}>{b.nombre}</option>)}
+                    </select>
+                  </div>
+                </div>
+              </div>
+            )}
             <p className="text-xs text-mist-500">Después de crearlo, toca "Cantidad" para poner cuántas unidades tiene cada barra.</p>
             <button type="submit" className="btn-primary w-full">Crear insumo</button>
           </form>

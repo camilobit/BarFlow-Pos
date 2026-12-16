@@ -6,6 +6,8 @@ import {
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
 import { dashboardApi, barrasApi } from '../../services/endpoints.js';
 import { descargarCSV } from '../../utils/csv.js';
+import { rangoDeTurno, turnoActual } from '../../utils/turno.js';
+import { useAuth } from '../../contexts/AuthContext.jsx';
 import { useRealtimeTable } from '../../hooks/useRealtimeTable.js';
 import KpiCard from '../../components/admin/KpiCard.jsx';
 import { SkeletonKpis } from '../../components/common/Skeleton.jsx';
@@ -13,6 +15,7 @@ import { SkeletonKpis } from '../../components/common/Skeleton.jsx';
 const formatoCOP = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 });
 
 export default function AdminDashboardPage() {
+  const { negocioConfig } = useAuth();
   const [data, setData] = useState(null);
   const [barras, setBarras] = useState([]);
   const [filtroDesde, setFiltroDesde] = useState('');
@@ -21,12 +24,17 @@ export default function AdminDashboardPage() {
   const [filtrosAbiertos, setFiltrosAbiertos] = useState(false);
 
   const cargar = useCallback(() => {
+    // Los filtros se traducen al "día operativo" (turno de 6pm a 8am, o el
+    // que haya configurado el negocio) — igual que en Caja y Pedidos.
     const filtros = {};
-    if (filtroDesde) filtros.desde = filtroDesde;
-    if (filtroHasta) filtros.hasta = filtroHasta;
+    if (filtroDesde) filtros.desde = rangoDeTurno(filtroDesde, negocioConfig).desde;
+    if (filtroHasta) filtros.hasta = rangoDeTurno(filtroHasta, negocioConfig).hasta;
     if (filtroBarra) filtros.barra_id = filtroBarra;
+    const turno = turnoActual(negocioConfig);
+    filtros.turno_desde = turno.desde;
+    filtros.turno_hasta = turno.hasta;
     dashboardApi.resumen(filtros).then(setData);
-  }, [filtroDesde, filtroHasta, filtroBarra]);
+  }, [filtroDesde, filtroHasta, filtroBarra, negocioConfig]);
 
   useEffect(() => { cargar(); }, [cargar]);
   useEffect(() => { barrasApi.listar().then(setBarras); }, []);
@@ -132,7 +140,7 @@ export default function AdminDashboardPage() {
 
       {/* KPIs — grilla 2×2 en celular (clara, sin ambigüedad de scroll), 4 columnas en escritorio */}
       <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-        <KpiCard destacado label="Ventas de hoy" value={formatoCOP.format(ventas.hoy.total)} sub={`${ventas.hoy.numPedidos} pedidos`} icon={TrendingUp} />
+        <KpiCard destacado label="Ventas de hoy" value={formatoCOP.format(ventas.hoy.total)} sub={`${ventas.hoy.numPedidos} pedidos · turno actual`} icon={TrendingUp} />
         <KpiCard label="Ventas del mes" value={formatoCOP.format(ventas.mes.total)} sub={`${ventas.mes.numPedidos} pedidos`} icon={Receipt} accent="gold" />
         <KpiCard label="Ticket promedio" value={formatoCOP.format(ventas.mes.ticketPromedio)} sub="Últimos 30 días" icon={Users} accent="ink" />
         <KpiCard label="Ventas del año" value={formatoCOP.format(ventas.anio.total)} sub={`${ventas.anio.numPedidos} pedidos`} icon={Flame} accent="petrol" />

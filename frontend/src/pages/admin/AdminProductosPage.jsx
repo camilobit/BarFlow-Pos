@@ -17,6 +17,14 @@ const FORM_VACIO = {
   ingredientes: [], // [{ busqueda, insumo_id, cantidad }]
 };
 
+// Un producto "controlado por unidad" tiene una receta de un solo insumo
+// gemelo (1 producto = 1 unidad). Se reconoce para mostrarlo como tal al
+// editar, en vez de tratarlo como un cóctel con receta.
+function esProductoPorUnidad(producto) {
+  const ings = producto.ingredientes || [];
+  return ings.length === 1 && Number(ings[0].cantidad) === 1 && ings[0].insumo?.unidad === 'unidad';
+}
+
 function filaIngredienteVacia() {
   return { busqueda: '', insumo_id: null, cantidad: '' };
 }
@@ -56,7 +64,8 @@ export default function AdminProductosPage() {
 
   function abrirEditar(producto) {
     setEditando(producto);
-    const ingredientesExistentes = (producto.ingredientes || []).map((ing) => ({
+    const porUnidad = esProductoPorUnidad(producto);
+    const ingredientesExistentes = porUnidad ? [] : (producto.ingredientes || []).map((ing) => ({
       busqueda: ing.insumo?.nombre || '',
       insumo_id: ing.insumo?.id || null,
       cantidad: String(ing.cantidad),
@@ -67,7 +76,7 @@ export default function AdminProductosPage() {
       costo: producto.costo || '',
       categoria_id: producto.categoria_id || '',
       barra_id: producto.barra_id || '',
-      controla_inventario_unidad: false,
+      controla_inventario_unidad: porUnidad,
       tieneReceta: ingredientesExistentes.length > 0,
       ingredientes: ingredientesExistentes.length > 0 ? ingredientesExistentes : [],
     });
@@ -206,6 +215,7 @@ export default function AdminProductosPage() {
         ? form.ingredientes.filter((i) => i.insumo_id && Number(i.cantidad) > 0).map((i) => ({ insumo_id: i.insumo_id, cantidad: Number(i.cantidad) }))
         : undefined;
 
+      const eraPorUnidad = editando ? esProductoPorUnidad(editando) : false;
       const payload = {
         nombre: form.nombre,
         precio: Number(form.precio),
@@ -217,12 +227,24 @@ export default function AdminProductosPage() {
       };
 
       if (editando) {
-        delete payload.controla_inventario_unidad; // solo aplica al crear
-        // Si el admin quitó todos los ingredientes a propósito, hay que
-        // mandar un arreglo vacío (no "undefined") para que se borre la receta.
-        if (!ingredientesValidos || ingredientesValidos.length === 0) payload.ingredientes = [];
+        if (form.controla_inventario_unidad) {
+          // Enlazado con el inventario por unidad: si ya lo estaba no se
+          // toca nada; si no, el servidor crea/reutiliza el insumo y lo enlaza.
+          delete payload.ingredientes;
+          if (eraPorUnidad) delete payload.controla_inventario_unidad;
+        } else {
+          delete payload.controla_inventario_unidad;
+          // Si el admin quitó todos los ingredientes a propósito (o
+          // desmarcó el control por unidad), se manda un arreglo vacío
+          // (no "undefined") para que se borre la receta.
+          if (!ingredientesValidos || ingredientesValidos.length === 0) payload.ingredientes = [];
+        }
         await productosApi.actualizar(editando.id, payload);
-        toast.success('Producto actualizado');
+        if (form.controla_inventario_unidad && !eraPorUnidad) {
+          toast.success('Producto actualizado y enlazado al inventario. Ve a Inventario para asignarle unidades a cada barra.', { duration: 5000 });
+        } else {
+          toast.success('Producto actualizado');
+        }
       } else {
         await productosApi.crear(payload);
         if (form.controla_inventario_unidad) {
@@ -437,7 +459,7 @@ export default function AdminProductosPage() {
               </div>
             </div>
 
-            {!editando && (
+            {(
               <label className={`flex items-start gap-2.5 rounded-xl bg-mist-50 p-3 ${form.tieneReceta ? 'opacity-40' : ''}`}>
                 <input
                   type="checkbox"

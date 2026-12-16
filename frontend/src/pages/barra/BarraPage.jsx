@@ -1,8 +1,8 @@
-import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   LogOut, Clock, CheckCircle2, Flame, UtensilsCrossed, Wallet, BadgeCheck, Lock, Unlock, KeyRound,
-  Plus, BarChart3, ClipboardList, Timer, TrendingUp, Trash2, Receipt, Ban, ArrowLeftRight, Check, X, History, Undo2,
+  Plus, Printer, BarChart3, ClipboardList, Timer, TrendingUp, Trash2, Receipt, Ban, ArrowLeftRight, Check, X, History, Undo2,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useAuth } from '../../contexts/AuthContext.jsx';
@@ -15,6 +15,7 @@ import { useConfirm } from '../../hooks/useConfirm.js';
 import EmptyState from '../../components/common/EmptyState.jsx';
 import CambiarPasswordModal from '../../components/common/CambiarPasswordModal.jsx';
 import ReporteCierreCaja from '../../components/common/ReporteCierreCaja.jsx';
+import ValePedido from '../../components/common/ValePedido.jsx';
 import { rangoDeTurno } from '../../utils/turno.js';
 
 const formatoCOP = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 });
@@ -46,6 +47,12 @@ export default function BarraPage() {
   const [resumenCaja, setResumenCaja] = useState(null);
   const [estadisticas, setEstadisticas] = useState(null);
   const [cargandoEstadisticas, setCargandoEstadisticas] = useState(false);
+  // Vale de despacho: ancho de papel (58/80 mm) e impresión automática,
+  // recordados en este equipo (la impresora es del puesto, no del usuario).
+  const [anchoVale, setAnchoVale] = useState(() => { try { return localStorage.getItem('barflow_vale_ancho') || '80'; } catch { return '80'; } });
+  const [autoImprimir, setAutoImprimir] = useState(() => { try { return localStorage.getItem('barflow_vale_auto') === '1'; } catch { return false; } });
+  const [valeActual, setValeActual] = useState(null); // { pedido, items }
+  const pedidosImpresos = useRef(null); // Set de ids ya vistos/impresos
   const [tab, setTab] = useState('pedidos'); // pedidos | cobros | traslados | historial | caja | estadisticas
   const [cargando, setCargando] = useState(true);
   const { confirmar, estaAbierto, opciones, onConfirmar, onCancelar } = useConfirm();
@@ -381,6 +388,34 @@ export default function BarraPage() {
     return [...grupos.values()].sort((a, b) => new Date(a.items[0].created_at) - new Date(b.items[0].created_at));
   }, [items]);
 
+  const cambiarAnchoVale = (valor) => {
+    setAnchoVale(valor);
+    try { localStorage.setItem('barflow_vale_ancho', valor); } catch { /* sin storage */ }
+  };
+  const cambiarAutoImprimir = (valor) => {
+    setAutoImprimir(valor);
+    try { localStorage.setItem('barflow_vale_auto', valor ? '1' : '0'); } catch { /* sin storage */ }
+  };
+
+  // Impresión automática: los pedidos que ya estaban al abrir la pantalla se
+  // registran sin imprimir; solo los que lleguen DESPUÉS salen en papel, de
+  // a uno (cuando termina uno se evalúa el siguiente).
+  useEffect(() => {
+    if (cargando) return;
+    if (pedidosImpresos.current === null) {
+      pedidosImpresos.current = new Set(pedidosAgrupados.map((g) => g.pedido.id));
+      return;
+    }
+    if (!autoImprimir || valeActual) return;
+    const nuevo = pedidosAgrupados.find((g) => !pedidosImpresos.current.has(g.pedido.id));
+    if (nuevo) {
+      pedidosImpresos.current.add(nuevo.pedido.id);
+      setValeActual(nuevo);
+    } else {
+      pedidosAgrupados.forEach((g) => pedidosImpresos.current.add(g.pedido.id));
+    }
+  }, [pedidosAgrupados, autoImprimir, valeActual, cargando]);
+
   const cobros = useMemo(() => {
     const deVerificar = pagosPendientes.map((p) => ({ ...p, _tipo: 'verificar' }));
     const deCobrar = porCobrar.map((p) => ({ ...p, _tipo: 'cobrar' }));
@@ -476,6 +511,19 @@ export default function BarraPage() {
           ) : pedidosAgrupados.length === 0 ? (
             <EmptyState icono={CheckCircle2} titulo="No hay pedidos pendientes por ahora" oscuro />
           ) : (
+            <>
+            <div className="mb-3 flex flex-wrap items-center gap-3 rounded-xl border border-ink-800 bg-ink-900 px-3 py-2 text-xs text-mist-400">
+              <span className="flex items-center gap-1.5 font-semibold"><Printer size={14} /> Vale de despacho</span>
+              <div className="flex overflow-hidden rounded-lg border border-ink-800">
+                {['80', '58'].map((a) => (
+                  <button key={a} onClick={() => cambiarAnchoVale(a)} className={`px-2.5 py-1 font-semibold ${anchoVale === a ? 'bg-petrol-600 text-white' : 'hover:bg-ink-800'}`}>{a} mm</button>
+                ))}
+              </div>
+              <label className="flex cursor-pointer items-center gap-1.5">
+                <input type="checkbox" checked={autoImprimir} onChange={(e) => cambiarAutoImprimir(e.target.checked)} className="h-3.5 w-3.5" />
+                Imprimir automático al llegar pedidos nuevos
+              </label>
+            </div>
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-3">
               {pedidosAgrupados.map(({ pedido, items: itemsPedido }) => {
                 const todoEntregado = itemsPedido.every((i) => i.estado === 'entregado');
@@ -500,7 +548,15 @@ export default function BarraPage() {
                           {pedido.mesero?.nombre}
                         </p>
                       </div>
-                      <div className="flex items-center gap-1.5 text-xs text-mist-500">
+                      <div className="flex items-center gap-2 text-xs text-mist-500">
+                        <button
+                          onClick={() => setValeActual({ pedido, items: itemsPedido })}
+                          className="rounded-lg p-1.5 text-mist-400 hover:bg-ink-800 hover:text-white"
+                          aria-label="Imprimir vale de despacho"
+                          title="Imprimir vale"
+                        >
+                          <Printer size={15} />
+                        </button>
                         <Clock size={13} />
                         {new Date(itemsPedido[0].created_at).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' })}
                       </div>
@@ -566,6 +622,7 @@ export default function BarraPage() {
                 );
               })}
             </div>
+            </>
           )
         )}
 
@@ -954,6 +1011,17 @@ export default function BarraPage() {
             {cerrandoCaja ? 'Cerrando…' : 'Cerrar caja'}
           </button>
         </Modal>
+      )}
+
+      {valeActual && (
+        <ValePedido
+          pedido={valeActual.pedido}
+          items={valeActual.items}
+          nombreBarra={nombreBarra}
+          nombreNegocio={perfil?.negocio?.nombre}
+          ancho={anchoVale}
+          onTerminar={() => setValeActual(null)}
+        />
       )}
 
       {cajaRecienCerrada && (
