@@ -1,6 +1,8 @@
 import { supabaseAdmin } from '../../config/supabase.js';
 import { AppError } from '../../utils/AppError.js';
 import { obtenerConfiguracion } from '../negocios/negocios.service.js';
+import { expandirLineas } from './pedidos.lineas.js';
+import { saldoCliente } from '../clientes/clientes.service.js';
 
 const SELECT_PEDIDO_COMPLETO = `
   *,
@@ -11,11 +13,17 @@ const SELECT_PEDIDO_COMPLETO = `
   pagos:pedido_pagos(id, metodo, monto_base, recargo, created_at),
   items:pedido_items(
     id, cantidad, precio_unitario, observaciones, estado, producto_id, barra_id,
+    combo_instancia, combo_nombre, es_cortesia, precio_lista,
     producto:productos(id, nombre, imagen_url)
   )
 `;
 
-export async function crearPedido({ negocioId, meseroId, mesaId, referenciaMesa, clienteId, observaciones, items, origen, barraDestinoId }) {
+export async function crearPedido({ negocioId, meseroId, mesaId, referenciaMesa, clienteId, observaciones, items = [], combos = [], origen, barraDestinoId }) {
+  // Se arman las filas ANTES de crear nada, para que un combo mal armado
+  // falle sin dejar un pedido vacío a medias.
+  const lineas = await expandirLineas(negocioId, items, combos);
+  if (!lineas.length) throw new AppError('El pedido debe tener al menos un producto.', 422);
+
   // 1) Crear el pedido base
   const { data: pedido, error: errorPedido } = await supabaseAdmin
     .from('pedidos')
@@ -35,12 +43,7 @@ export async function crearPedido({ negocioId, meseroId, mesaId, referenciaMesa,
   if (errorPedido) throw new AppError('No se pudo crear el pedido.', 500, errorPedido.message);
 
   // 2) Insertar items (los triggers de DB calculan barra_id, precio y totales)
-  const filasItems = items.map((it) => ({
-    pedido_id: pedido.id,
-    producto_id: it.producto_id,
-    cantidad: it.cantidad,
-    observaciones: it.observaciones || null,
-  }));
+  const filasItems = lineas.map((l) => ({ ...l, pedido_id: pedido.id }));
 
   const { error: errorItems } = await supabaseAdmin.from('pedido_items').insert(filasItems);
   if (errorItems) {
@@ -100,7 +103,11 @@ export async function listarPedidos({ negocioId, estado, mesaId, meseroId, orige
     .eq('negocio_id', negocioId)
     .order('created_at', { ascending: false });
 
-  if (estado) query = query.eq('estado', estado);
+  if (estado) {
+    // Acepta uno o varios estados separados por coma (ej. "pendiente,preparando").
+    const estados = String(estado).split(',').map((e) => e.trim()).filter(Boolean);
+    query = estados.length > 1 ? query.in('estado', estados) : query.eq('estado', estados[0]);
+  }
   if (mesaId) query = query.eq('mesa_id', mesaId);
   if (meseroId) query = query.eq('mesero_id', meseroId);
   if (origen) query = query.eq('origen', origen);
@@ -113,13 +120,12 @@ export async function listarPedidos({ negocioId, estado, mesaId, meseroId, orige
   return data;
 }
 
-export async function agregarItems(pedidoId, items, barraDestinoId) {
-  const filas = items.map((it) => ({
-    pedido_id: pedidoId,
-    producto_id: it.producto_id,
-    cantidad: it.cantidad,
-    observaciones: it.observaciones || null,
-  }));
+export async function agregarItems(pedidoId, items = [], barraDestinoId, combos = []) {
+  const { data: pedidoBase } = await supabaseAdmin.from('pedidos').select('negocio_id').eq('id', pedidoId).single();
+  if (!pedidoBase) throw new AppError('Pedido no encontrado.', 404);
+  const lineas = await expandirLineas(pedidoBase.negocio_id, items, combos);
+  if (!lineas.length) throw new AppError('Agrega al menos un producto.', 422);
+  const filas = lineas.map((l) => ({ ...l, pedido_id: pedidoId }));
   const { error } = await supabaseAdmin.from('pedido_items').insert(filas);
   if (error) throw new AppError('No se pudieron agregar los productos.', 500, error.message);
 
@@ -143,9 +149,29 @@ export async function quitarItem(pedidoId, itemId) {
   // Antes de entregarse (pendiente/preparando/listo) sí se puede quitar o
   // cancelar por completo: por error del mesero, o porque la barra quiere
   // limpiar un pedido muerto/duplicado que nunca se llegó a despachar.
-  const { data: item } = await supabaseAdmin.from('pedido_items').select('estado').eq('id', itemId).single();
+  const { data: item } = await supabaseAdmin.from('pedido_items').select('estado, combo_instancia').eq('id', itemId).single();
   if (item?.estado === 'entregado') {
     throw new AppError('Este producto ya fue entregado, no se puede eliminar. Si ya se cobró, es una venta real.', 409);
+  }
+
+  // Un combo (o una botella con su cortesía) se quita completo: si no, quedaría
+  // una cortesía suelta o un combo con espacios vacíos.
+  if (item?.combo_instancia) {
+    const { data: grupo } = await supabaseAdmin
+      .from('pedido_items')
+      .select('id, estado')
+      .eq('pedido_id', pedidoId)
+      .eq('combo_instancia', item.combo_instancia);
+    if ((grupo || []).some((g) => g.estado === 'entregado')) {
+      throw new AppError('Una parte de este combo ya fue entregada, no se puede eliminar.', 409);
+    }
+    const { error: errorGrupo } = await supabaseAdmin
+      .from('pedido_items')
+      .delete()
+      .eq('pedido_id', pedidoId)
+      .eq('combo_instancia', item.combo_instancia);
+    if (errorGrupo) throw new AppError('No se pudo quitar el combo.', 500, errorGrupo.message);
+    return obtenerPedidoPorId(pedidoId);
   }
 
   const { error } = await supabaseAdmin.from('pedido_items').delete().eq('id', itemId).eq('pedido_id', pedidoId);
@@ -430,10 +456,10 @@ export async function combinarMesas(mesaPrincipalId, mesasSecundariasIds) {
 // descuento + propina) — si alguna línea es "tarjeta" y el negocio tiene
 // activado el recargo, ese recargo se SUMA aparte (es plata adicional
 // que paga el cliente, no parte de la cuenta original).
-export async function cerrarCuenta(pedidoId, { pagos, propina, descuento, barraId, nota }) {
+export async function cerrarCuenta(pedidoId, { pagos, propina, descuento, barraId, nota, clienteId, forzarCupo, usuarioId }) {
   const { data: pedidoActual, error: errorPedido } = await supabaseAdmin
     .from('pedidos')
-    .select('negocio_id, subtotal')
+    .select('negocio_id, subtotal, cliente_id')
     .eq('id', pedidoId)
     .single();
   if (errorPedido) throw new AppError('Pedido no encontrado.', 404, errorPedido.message);
@@ -470,6 +496,35 @@ export async function cerrarCuenta(pedidoId, { pagos, propina, descuento, barraI
     throw new AppError(`La suma de los pagos (${sumaPagos}) no coincide con el total de la cuenta (${totalCuenta}).`, 422);
   }
 
+  // Crédito ("fiado"): una línea de pago más, pero no entra dinero a la
+  // caja — queda como deuda del cliente. Exige elegir el cliente y respeta
+  // su cupo (si tiene uno) salvo autorización del administrador.
+  const lineasCredito = pagos.filter((p) => p.metodo === 'credito');
+  if (lineasCredito.length > 1) throw new AppError('Solo puede haber una línea de crédito por cuenta.', 422);
+  const montoCredito = lineasCredito.reduce((s, p) => s + Number(p.monto), 0);
+  let clienteCredito = null;
+  if (montoCredito > 0) {
+    const idCliente = clienteId || pedidoActual.cliente_id;
+    if (!idCliente) throw new AppError('Elige el cliente al que se le fía la cuenta.', 422);
+    const { data: cli } = await supabaseAdmin
+      .from('clientes')
+      .select('id, nombre, apellido, cupo_credito')
+      .eq('id', idCliente)
+      .eq('negocio_id', pedidoActual.negocio_id)
+      .single();
+    if (!cli) throw new AppError('Cliente no encontrado.', 404);
+    if (cli.cupo_credito !== null && cli.cupo_credito !== undefined && !forzarCupo) {
+      const saldoActual = await saldoCliente(cli.id);
+      if (saldoActual + montoCredito > Number(cli.cupo_credito) + 0.5) {
+        throw new AppError(
+          `Con esta cuenta ${cli.nombre} superaría su cupo de crédito (${cli.cupo_credito}). Debe ${saldoActual}. Pide autorización al administrador.`,
+          409
+        );
+      }
+    }
+    clienteCredito = cli;
+  }
+
   const config = await obtenerConfiguracion(pedidoActual.negocio_id);
   const recargoConfig = config.recargo_tarjeta || { activo: false };
 
@@ -490,7 +545,9 @@ export async function cerrarCuenta(pedidoId, { pagos, propina, descuento, barraI
   // metodo_pago (el campo viejo, de un solo valor) se mantiene por
   // compatibilidad con reportes existentes: si solo hubo un método se
   // guarda ese, si hubo varios se guarda "mixto".
-  const metodoResumen = pagos.length > 1 ? 'mixto' : pagos[0].metodo;
+  // Con crédito también se guarda "mixto": el detalle real está en pedido_pagos.
+  const metodoResumen = pagos.length > 1 || montoCredito > 0 ? 'mixto' : pagos[0].metodo;
+  const clienteDelPedido = clienteCredito?.id || clienteId || undefined;
 
   const { data, error } = await supabaseAdmin
     .from('pedidos')
@@ -501,6 +558,7 @@ export async function cerrarCuenta(pedidoId, { pagos, propina, descuento, barraI
       total: totalFinal,
       barra_id: barraId || null,
       observaciones: nota !== undefined ? nota : undefined,
+      cliente_id: clienteDelPedido,
       estado: 'pagado',
     })
     .eq('id', pedidoId)
@@ -522,7 +580,7 @@ export async function cerrarCuenta(pedidoId, { pagos, propina, descuento, barraI
   // Un movimiento de caja POR CADA método usado, ya con el método
   // correcto marcado — así el cierre de caja puede diferenciar lo que
   // fue efectivo real de lo que llegó por tarjeta o transferencia.
-  const movimientos = lineasConRecargo.map((l) => ({
+  const movimientos = lineasConRecargo.filter((l) => l.metodo !== 'credito').map((l) => ({
     caja_id: cajaAbierta.id,
     negocio_id: pedidoActual.negocio_id,
     tipo: 'venta',
@@ -532,7 +590,23 @@ export async function cerrarCuenta(pedidoId, { pagos, propina, descuento, barraI
     pedido_id: pedidoId,
     usuario_id: data.mesero_id,
   }));
-  await supabaseAdmin.from('movimientos_caja').insert(movimientos);
+  if (movimientos.length) await supabaseAdmin.from('movimientos_caja').insert(movimientos);
+
+  // La deuda queda en el libro de crédito del cliente, ligada a este pedido
+  // (de ahí sale el detalle de qué consumió y a qué precio) y a la caja
+  // donde se cerró, para mostrarlo en el cierre como "venta a crédito".
+  if (clienteCredito) {
+    const { error: errorCredito } = await supabaseAdmin.from('credito_movimientos').insert({
+      negocio_id: pedidoActual.negocio_id,
+      cliente_id: clienteCredito.id,
+      tipo: 'cargo',
+      monto: montoCredito,
+      pedido_id: pedidoId,
+      caja_id: cajaAbierta.id,
+      registrado_por: usuarioId || data.mesero_id,
+    });
+    if (errorCredito) throw new AppError('La cuenta se cerró pero no se pudo registrar el crédito. Avísale al administrador.', 500, errorCredito.message);
+  }
 
   return obtenerPedidoPorId(data.id);
 }
@@ -622,7 +696,7 @@ export async function pedidosPorBarra(negocioId, barraId) {
   const { data, error } = await supabaseAdmin
     .from('pedido_items')
     .select(`
-      id, cantidad, observaciones, estado, created_at,
+      id, cantidad, observaciones, estado, created_at, combo_instancia, combo_nombre, es_cortesia,
       producto:productos(nombre),
       pedido:pedidos!inner(id, negocio_id, estado, created_at, origen, observaciones, mesa:mesas(nombre), mesero:usuarios!pedidos_mesero_id_fkey(nombre))
     `)

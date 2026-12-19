@@ -9,4 +9,12 @@ export const crearClienteSchema = z.object({
   genero: z.string().optional(),
   preferencias: z.string().optional(),
   observaciones: z.string().optional(),
+  cupo_credito: z.number().nonnegative().nullable().optional(),
+});
+
+export const abonoSchema = z.object({
+  monto: z.number().positive(),
+  metodo_pago: z.enum(['efectivo', 'tarjeta', 'transferencia']).default('efectivo'),
+  barra_id: z.string().uuid().nullable().optional(),
+  nota: z.string().max(300).optional(),
 });

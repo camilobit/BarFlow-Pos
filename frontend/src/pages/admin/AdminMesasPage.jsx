@@ -1,10 +1,11 @@
 import { useEffect, useState, useCallback } from 'react';
-import { Plus, Grid3x3, ListChecks } from 'lucide-react';
+import { Plus, Grid3x3, ListChecks, Pencil, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { mesasApi, negociosApi } from '../../services/endpoints.js';
 import { useRealtimeTable } from '../../hooks/useRealtimeTable.js';
 import { useAuth } from '../../contexts/AuthContext.jsx';
 import Modal from '../../components/common/Modal.jsx';
+import ConfirmDialog from '../../components/common/ConfirmDialog.jsx';
 import { SkeletonKpis, SkeletonCard } from '../../components/common/Skeleton.jsx';
 
 const ESTILO_ESTADO = {
@@ -20,27 +21,86 @@ export default function AdminMesasPage() {
   const [modalAbierto, setModalAbierto] = useState(false);
   const [cambiandoModo, setCambiandoModo] = useState(false);
   const [form, setForm] = useState({ nombre: '', capacidad: 4, zona: 'Salón' });
+  const [editando, setEditando] = useState(null); // mesa en edición, o null si es nueva
+  const [varias, setVarias] = useState(false); // crear varias de una vez: Mesa 1..N
+  const [serie, setSerie] = useState({ prefijo: 'Mesa', desde: 1, hasta: 10 });
+  const [guardando, setGuardando] = useState(false);
+  const [aEliminar, setAEliminar] = useState(null);
 
   const cargar = useCallback(async () => setMesas(await mesasApi.listar()), []);
   useEffect(() => { cargar(); }, [cargar]);
   useRealtimeTable({ table: 'mesas', onChange: cargar });
 
-  async function crearMesa(e) {
+  function abrirNueva() {
+    setEditando(null);
+    setVarias(false);
+    setForm({ nombre: '', capacidad: 4, zona: 'Salón' });
+    setModalAbierto(true);
+  }
+
+  function abrirEditar(mesa) {
+    setEditando(mesa);
+    setVarias(false);
+    setForm({ nombre: mesa.nombre, capacidad: mesa.capacidad, zona: mesa.zona || 'Salón' });
+    setModalAbierto(true);
+  }
+
+  async function guardarMesa(e) {
     e.preventDefault();
+    if (guardando) return;
+    setGuardando(true);
     try {
-      await mesasApi.crear({ ...form, capacidad: Number(form.capacidad) });
-      toast.success('Mesa creada');
+      const capacidad = Number(form.capacidad) || 1;
+      if (editando) {
+        await mesasApi.actualizar(editando.id, { nombre: form.nombre, capacidad, zona: form.zona });
+        toast.success('Mesa actualizada');
+      } else if (varias) {
+        const desde = Number(serie.desde);
+        const hasta = Number(serie.hasta);
+        if (!(hasta >= desde) || hasta - desde > 99) throw new Error('Rango inválido (máximo 100 mesas a la vez).');
+        let creadas = 0;
+        const omitidas = [];
+        for (let n = desde; n <= hasta; n += 1) {
+          try {
+            await mesasApi.crear({ nombre: `${serie.prefijo.trim()} ${n}`, capacidad, zona: form.zona });
+            creadas += 1;
+          } catch {
+            omitidas.push(n); // ya existía
+          }
+        }
+        toast.success(`${creadas} mesa(s) creada(s)${omitidas.length ? ` · ya existían: ${omitidas.join(', ')}` : ''}`);
+      } else {
+        await mesasApi.crear({ nombre: form.nombre, capacidad, zona: form.zona });
+        toast.success('Mesa creada');
+      }
       setModalAbierto(false);
-      setForm({ nombre: '', capacidad: 4, zona: 'Salón' });
       cargar();
     } catch (err) {
       toast.error(err.message);
+    } finally {
+      setGuardando(false);
+    }
+  }
+
+  async function eliminarMesa() {
+    try {
+      await mesasApi.eliminar(aEliminar.id);
+      toast.success('Mesa eliminada');
+      setAEliminar(null);
+      cargar();
+    } catch (err) {
+      toast.error(err.message);
+      setAEliminar(null);
     }
   }
 
   async function cambiarEstado(mesa, estado) {
-    await mesasApi.actualizar(mesa.id, { estado });
-    cargar();
+    try {
+      await mesasApi.actualizar(mesa.id, { estado });
+      cargar();
+    } catch (err) {
+      toast.error(err.message);
+    }
   }
 
   async function cambiarModoMesas(modo) {
@@ -72,7 +132,7 @@ export default function AdminMesasPage() {
           <h1 className="font-display text-2xl font-bold text-ink-900">Mesas</h1>
           <p className="text-sm text-mist-500">Distribución y estado del salón</p>
         </div>
-        <button onClick={() => setModalAbierto(true)} className="btn-primary"><Plus size={16} /> Nueva mesa</button>
+        <button onClick={abrirNueva} className="btn-primary"><Plus size={16} /> Nueva mesa</button>
       </div>
 
       {/* Selector de cómo trabajan los meseros: plano fijo vs. pedidos libres */}
@@ -111,11 +171,17 @@ export default function AdminMesasPage() {
         </div>
       </div>
 
-      {modoFijo && (
+      {(
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
           {mesas.map((mesa) => (
             <div key={mesa.id} className="card p-4">
-              <p className="font-display text-base font-bold text-ink-900">{mesa.nombre}</p>
+              <div className="flex items-start justify-between gap-1">
+                <p className="font-display text-base font-bold text-ink-900">{mesa.nombre}</p>
+                <div className="-mr-1.5 -mt-1 flex">
+                  <button onClick={() => abrirEditar(mesa)} className="btn-icon" aria-label={`Editar ${mesa.nombre}`}><Pencil size={15} /></button>
+                  <button onClick={() => setAEliminar(mesa)} className="btn-icon text-red-500" aria-label={`Eliminar ${mesa.nombre}`}><Trash2 size={15} /></button>
+                </div>
+              </div>
               <p className="mb-2 text-xs text-mist-500">{mesa.zona} · {mesa.capacidad} pers.</p>
               <select
                 value={mesa.estado}
@@ -138,19 +204,42 @@ export default function AdminMesasPage() {
       )}
 
       {!modoFijo && (
-        <div className="card p-6 text-center text-sm text-mist-500">
-          Estás en modo "Pedidos libres" — tus meseros no ven el plano de mesas, ven un botón de "Crear pedido".
-          Puedes seguir creando mesas aquí para tenerlas listas si más adelante cambias a "Plano fijo".
+        <div className="card p-4 text-center text-sm text-mist-500">
+          Estás en modo "Pedidos libres" — tus meseros y el cajero no ven el plano de mesas, ven "Crear pedido".
+          Las mesas de abajo quedan guardadas por si cambias a "Plano fijo".
         </div>
       )}
 
       {modalAbierto && (
-        <Modal title="Nueva mesa" onClose={() => setModalAbierto(false)}>
-          <form onSubmit={crearMesa} className="space-y-3">
-            <div>
-              <label className="mb-1.5 block text-xs font-semibold text-mist-500">Nombre</label>
-              <input required className="input" value={form.nombre} onChange={(e) => setForm({ ...form, nombre: e.target.value })} />
-            </div>
+        <Modal title={editando ? `Editar ${editando.nombre}` : 'Nueva mesa'} onClose={() => setModalAbierto(false)}>
+          <form onSubmit={guardarMesa} className="space-y-3">
+            {!editando && (
+              <label className="flex items-center gap-2 text-sm text-ink-800">
+                <input type="checkbox" checked={varias} onChange={(e) => setVarias(e.target.checked)} />
+                Crear varias de una vez (Mesa 1, Mesa 2, Mesa 3…)
+              </label>
+            )}
+            {varias && !editando ? (
+              <div className="grid grid-cols-3 gap-3">
+                <div className="col-span-3 sm:col-span-1">
+                  <label className="mb-1.5 block text-xs font-semibold text-mist-500">Nombre base</label>
+                  <input required className="input" value={serie.prefijo} onChange={(e) => setSerie({ ...serie, prefijo: e.target.value })} />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-mist-500">Desde</label>
+                  <input type="number" min="1" className="input" value={serie.desde} onChange={(e) => setSerie({ ...serie, desde: e.target.value })} />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-mist-500">Hasta</label>
+                  <input type="number" min="1" className="input" value={serie.hasta} onChange={(e) => setSerie({ ...serie, hasta: e.target.value })} />
+                </div>
+              </div>
+            ) : (
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-mist-500">Nombre</label>
+                <input required className="input" value={form.nombre} onChange={(e) => setForm({ ...form, nombre: e.target.value })} />
+              </div>
+            )}
             <div>
               <label className="mb-1.5 block text-xs font-semibold text-mist-500">Capacidad</label>
               <input type="number" min="1" className="input" value={form.capacidad} onChange={(e) => setForm({ ...form, capacidad: e.target.value })} />
@@ -159,9 +248,22 @@ export default function AdminMesasPage() {
               <label className="mb-1.5 block text-xs font-semibold text-mist-500">Zona</label>
               <input className="input" value={form.zona} onChange={(e) => setForm({ ...form, zona: e.target.value })} />
             </div>
-            <button type="submit" className="btn-primary w-full">Crear mesa</button>
+            <button type="submit" disabled={guardando} className="btn-primary w-full">
+              {guardando ? 'Guardando…' : editando ? 'Guardar cambios' : varias ? 'Crear mesas' : 'Crear mesa'}
+            </button>
           </form>
         </Modal>
+      )}
+
+      {aEliminar && (
+        <ConfirmDialog
+          titulo="Eliminar mesa"
+          mensaje={`¿Eliminar "${aEliminar.nombre}"? Los pedidos ya cobrados se conservan en los reportes, pero sin el nombre de la mesa. No se puede eliminar una mesa con cuenta abierta.`}
+          textoConfirmar="Eliminar"
+          peligroso
+          onConfirmar={eliminarMesa}
+          onCancelar={() => setAEliminar(null)}
+        />
       )}
     </div>
   );

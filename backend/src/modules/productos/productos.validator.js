@@ -11,6 +11,7 @@ export const crearProductoSchema = z.object({
   stock: z.number().nonnegative().nullable().optional(),
   stock_minimo: z.number().nonnegative().nullable().optional(),
   controla_inventario_unidad: z.boolean().optional(),
+  cortesia_producto_id: z.string().uuid().nullable().optional(),
   ingredientes: z
     .array(z.object({ insumo_id: z.string().uuid(), cantidad: z.number().positive() }))
     .optional(),

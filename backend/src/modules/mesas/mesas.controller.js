@@ -13,11 +13,18 @@ export const crear = asyncHandler(async (req, res) => {
 });
 
 export const actualizar = asyncHandler(async (req, res) => {
-  const mesa = await mesasService.actualizarMesa(req.params.id, req.body);
+  // Mesero y cajero solo pueden cambiar el ESTADO (ej. liberar una mesa en
+  // limpieza); renombrar, mover o cambiar capacidad es del administrador.
+  const esAdmin = ['admin_negocio', 'super_admin'].includes(req.usuario.rol);
+  const cambios = esAdmin ? req.body : (req.body.estado ? { estado: req.body.estado } : {});
+  if (!esAdmin && !cambios.estado) {
+    return response.error(res, 'Solo el administrador puede editar los datos de la mesa.', 403);
+  }
+  const mesa = await mesasService.actualizarMesa(req.usuario.negocio_id, req.params.id, cambios);
   return response.success(res, mesa, 'Mesa actualizada');
 });
 
 export const eliminar = asyncHandler(async (req, res) => {
-  await mesasService.eliminarMesa(req.params.id);
+  await mesasService.eliminarMesa(req.usuario.negocio_id, req.params.id);
   return response.noContent(res);
 });

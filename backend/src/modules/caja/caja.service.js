@@ -110,8 +110,20 @@ export async function resumenCaja(cajaId) {
       }
       return acc;
     },
-    { ingresos: 0, ingresosEfectivo: 0, egresos: 0, propinas: 0, porMetodo: {} }
+    { ingresos: 0, ingresosEfectivo: 0, egresos: 0, propinas: 0, porMetodo: {}, abonosCredito: 0, creditoOtorgado: 0 }
   );
+
+  // Abonos de crédito (dinero real que entró) y ventas fiadas en este turno
+  // (venta hecha, dinero NO recibido: no suma a ingresos ni al efectivo).
+  totales.abonosCredito = movimientos
+    .filter((m) => m.es_abono_credito)
+    .reduce((s, m) => s + Number(m.monto), 0);
+  const { data: cargos } = await supabaseAdmin
+    .from('credito_movimientos')
+    .select('monto')
+    .eq('caja_id', cajaId)
+    .eq('tipo', 'cargo');
+  totales.creditoOtorgado = (cargos || []).reduce((s, c) => s + Number(c.monto), 0);
 
   return { movimientos, totales };
 }

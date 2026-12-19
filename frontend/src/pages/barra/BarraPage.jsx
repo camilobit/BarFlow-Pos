@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import {
   LogOut, Clock, CheckCircle2, Flame, UtensilsCrossed, Wallet, BadgeCheck, Lock, Unlock, KeyRound,
   Plus, Printer, BarChart3, ClipboardList, Timer, TrendingUp, Trash2, Receipt, Ban, ArrowLeftRight, Check, X, History, Undo2,
@@ -15,6 +15,8 @@ import { useConfirm } from '../../hooks/useConfirm.js';
 import EmptyState from '../../components/common/EmptyState.jsx';
 import CambiarPasswordModal from '../../components/common/CambiarPasswordModal.jsx';
 import ReporteCierreCaja from '../../components/common/ReporteCierreCaja.jsx';
+import MesasCajero from '../../components/barra/MesasCajero.jsx';
+import CarteraCajero from '../../components/barra/CarteraCajero.jsx';
 import ValePedido from '../../components/common/ValePedido.jsx';
 import { rangoDeTurno } from '../../utils/turno.js';
 
@@ -37,6 +39,7 @@ const COLOR_ESTADO = {
 export default function BarraPage() {
   const { perfil, cerrarSesion, negocioConfig } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const [barras, setBarras] = useState([]);
   const [todasLasBarras, setTodasLasBarras] = useState([]);
   const [barraId, setBarraId] = useState(null);
@@ -53,7 +56,13 @@ export default function BarraPage() {
   const [autoImprimir, setAutoImprimir] = useState(() => { try { return localStorage.getItem('barflow_vale_auto') === '1'; } catch { return false; } });
   const [valeActual, setValeActual] = useState(null); // { pedido, items }
   const pedidosImpresos = useRef(null); // Set de ids ya vistos/impresos
-  const [tab, setTab] = useState('pedidos'); // pedidos | cobros | traslados | historial | caja | estadisticas
+  const [tab, setTab] = useState(location.state?.tab || 'pedidos'); // pedidos | mesas | cobros | cartera | traslados | historial | caja | estadisticas
+  // Solo los negocios que trabajan con plano de mesas ven la pestaña Mesas;
+  // los de "pedidos libres" conservan la vista de siempre.
+  const modoMesasFijo = negocioConfig?.modo_mesas === 'fijo';
+  useEffect(() => {
+    if (tab === 'mesas' && negocioConfig && !modoMesasFijo) setTab('pedidos');
+  }, [tab, negocioConfig, modoMesasFijo]);
   const [cargando, setCargando] = useState(true);
   const { confirmar, estaAbierto, opciones, onConfirmar, onCancelar } = useConfirm();
   const [modalAbrirCaja, setModalAbrirCaja] = useState(false);
@@ -467,6 +476,9 @@ export default function BarraPage() {
         <button onClick={() => setTab('pedidos')} className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${tab === 'pedidos' ? 'bg-petrol-600 text-white' : 'text-mist-400 hover:bg-ink-800'}`}>
           Pedidos
         </button>
+        {modoMesasFijo && <button onClick={() => setTab('mesas')} className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${tab === 'mesas' ? 'bg-petrol-600 text-white' : 'text-mist-400 hover:bg-ink-800'}`}>
+          Mesas
+        </button>}
         <button onClick={() => setTab('cobros')} className={`relative rounded-lg px-3 py-1.5 text-xs font-semibold ${tab === 'cobros' ? 'bg-petrol-600 text-white' : 'text-mist-400 hover:bg-ink-800'}`}>
           Cobros
           {cobros.length > 0 && (
@@ -485,6 +497,9 @@ export default function BarraPage() {
             )}
           </button>
         )}
+        <button onClick={() => setTab('cartera')} className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${tab === 'cartera' ? 'bg-petrol-600 text-white' : 'text-mist-400 hover:bg-ink-800'}`}>
+          Cartera
+        </button>
         <button onClick={() => setTab('caja')} className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${tab === 'caja' ? 'bg-petrol-600 text-white' : 'text-mist-400 hover:bg-ink-800'}`}>
           Caja
         </button>
@@ -572,7 +587,8 @@ export default function BarraPage() {
                         return (
                           <div key={item.id} className={`flex items-center justify-between gap-2 rounded-xl border p-2.5 ${COLOR_ESTADO[item.estado]} bg-opacity-10`}>
                             <div className="min-w-0 flex-1">
-                              <p className="truncate text-sm font-bold text-white">{item.cantidad}× {item.producto?.nombre}</p>
+                              <p className="truncate text-sm font-bold text-white">{item.cantidad}× {item.producto?.nombre}{item.es_cortesia && <span className="ml-1.5 text-xs font-semibold text-emerald-400">cortesía</span>}</p>
+                              {item.combo_nombre && <p className="text-xs text-gold-300">Combo: {item.combo_nombre}</p>}
                               {item.observaciones && <p className="mt-0.5 text-xs text-gold-400">{item.observaciones}</p>}
                             </div>
                             <div className="flex shrink-0 items-center gap-1.5">
@@ -625,6 +641,10 @@ export default function BarraPage() {
             </>
           )
         )}
+
+        {tab === 'mesas' && modoMesasFijo && <MesasCajero />}
+
+        {tab === 'cartera' && <CarteraCajero barraId={barraId} />}
 
         {tab === 'cobros' && (
           cobros.length === 0 ? (
@@ -750,6 +770,13 @@ export default function BarraPage() {
                   <TarjetaStat icono={ArrowLeftRight} etiqueta="Transferencia" valor={formatoCOP.format(resumenCaja.totales.porMetodo?.transferencia || 0)} />
                   <TarjetaStat icono={Receipt} etiqueta="Tarjeta" valor={formatoCOP.format(resumenCaja.totales.porMetodo?.tarjeta || 0)} />
                 </div>
+
+                {(Number(resumenCaja.totales.creditoOtorgado) > 0 || Number(resumenCaja.totales.abonosCredito) > 0) && (
+                  <div className="grid grid-cols-2 gap-3">
+                    <TarjetaStat icono={Wallet} etiqueta="Vendido a crédito (no cobrado)" valor={formatoCOP.format(resumenCaja.totales.creditoOtorgado || 0)} />
+                    <TarjetaStat icono={Wallet} etiqueta="Abonos de crédito recibidos" valor={formatoCOP.format(resumenCaja.totales.abonosCredito || 0)} acento="gold" />
+                  </div>
+                )}
 
                 <div className="rounded-2xl border border-ink-800 bg-ink-900 p-5">
                   <h2 className="mb-3 font-display text-sm font-bold text-white">Ventas de este turno</h2>

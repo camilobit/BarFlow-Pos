@@ -5,11 +5,14 @@ import { AppError } from '../../utils/AppError.js';
 import * as pedidosService from './pedidos.service.js';
 
 export const crear = asyncHandler(async (req, res) => {
-  const { mesa_id, referencia_mesa, cliente_id, observaciones, items, barra_destino_id } = req.body;
+  const { mesa_id, referencia_mesa, cliente_id, observaciones, items, combos, barra_destino_id } = req.body;
   // El origen lo decide el backend según quién está autenticado, no el
   // cliente — así nadie puede falsear si el pedido vino de un mesero o
   // se hizo directo en la barra.
-  const origen = req.usuario.rol === 'barra' ? 'barra' : 'mesero';
+  // Un pedido que el cajero toma para una MESA sigue el flujo normal (va a
+  // preparación en la barra); solo el que atiende directo en el mostrador
+  // se sirve en el momento.
+  const origen = req.usuario.rol === 'barra' && !mesa_id ? 'barra' : 'mesero';
   const pedido = await pedidosService.crearPedido({
     negocioId: req.usuario.negocio_id,
     meseroId: req.usuario.id,
@@ -18,6 +21,7 @@ export const crear = asyncHandler(async (req, res) => {
     clienteId: cliente_id,
     observaciones,
     items,
+    combos,
     origen,
     barraDestinoId: barra_destino_id,
   });
@@ -53,7 +57,7 @@ export const obtener = asyncHandler(async (req, res) => {
 });
 
 export const agregarItems = asyncHandler(async (req, res) => {
-  const pedido = await pedidosService.agregarItems(req.params.id, req.body.items, req.body.barra_destino_id);
+  const pedido = await pedidosService.agregarItems(req.params.id, req.body.items, req.body.barra_destino_id, req.body.combos);
   return response.success(res, pedido, 'Productos agregados al pedido');
 });
 
@@ -100,8 +104,12 @@ export const combinarMesas = asyncHandler(async (req, res) => {
 });
 
 export const cerrarCuenta = asyncHandler(async (req, res) => {
-  const { pagos, propina, descuento, barra_id, nota } = req.body;
-  const pedido = await pedidosService.cerrarCuenta(req.params.id, { pagos, propina, descuento, barraId: barra_id, nota });
+  const { pagos, propina, descuento, barra_id, nota, cliente_id, forzar_cupo } = req.body;
+  // Pasar el cupo de crédito de un cliente solo lo puede autorizar el administrador.
+  const puedeForzarCupo = !!forzar_cupo && ['admin_negocio', 'super_admin'].includes(req.usuario.rol);
+  const pedido = await pedidosService.cerrarCuenta(req.params.id, {
+    pagos, propina, descuento, barraId: barra_id, nota, clienteId: cliente_id, forzarCupo: puedeForzarCupo, usuarioId: req.usuario.id,
+  });
   await registrarAuditoria({
     negocioId: req.usuario.negocio_id,
     usuarioId: req.usuario.id,

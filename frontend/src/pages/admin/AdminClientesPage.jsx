@@ -1,8 +1,9 @@
 import { useEffect, useState, useCallback } from 'react';
-import { Plus, Search, Gift, Trophy } from 'lucide-react';
+import { Plus, Search, Gift, Trophy, Wallet } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { clientesApi } from '../../services/endpoints.js';
 import Modal from '../../components/common/Modal.jsx';
+import CreditoClienteModal from '../../components/common/CreditoClienteModal.jsx';
 import { SkeletonTabla } from '../../components/common/Skeleton.jsx';
 
 const formatoCOP = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 });
@@ -13,7 +14,7 @@ const NIVEL_COLOR = {
   Platino: 'bg-petrol-100 text-petrol-700',
 };
 
-const FORM_VACIO = { nombre: '', apellido: '', celular: '', correo: '', fecha_cumpleanos: '' };
+const FORM_VACIO = { nombre: '', apellido: '', celular: '', correo: '', fecha_cumpleanos: '', cupo_credito: '' };
 
 export default function AdminClientesPage() {
   const [clientes, setClientes] = useState(null);
@@ -21,6 +22,7 @@ export default function AdminClientesPage() {
   const [cumpleanos, setCumpleanos] = useState([]);
   const [modalAbierto, setModalAbierto] = useState(false);
   const [form, setForm] = useState(FORM_VACIO);
+  const [creditoId, setCreditoId] = useState(null);
 
   const cargar = useCallback(async (q) => {
     const [c, cumples] = await Promise.all([clientesApi.listar(q), clientesApi.cumpleanos()]);
@@ -38,7 +40,10 @@ export default function AdminClientesPage() {
   async function crearCliente(e) {
     e.preventDefault();
     try {
-      await clientesApi.crear(form);
+      await clientesApi.crear({
+        ...form,
+        cupo_credito: form.cupo_credito === '' ? null : Number(form.cupo_credito),
+      });
       toast.success('Cliente creado');
       setModalAbierto(false);
       setForm(FORM_VACIO);
@@ -88,6 +93,7 @@ export default function AdminClientesPage() {
               <th className="px-4 py-3">Visitas</th>
               <th className="px-4 py-3">Consumo total</th>
               <th className="px-4 py-3">Nivel</th>
+              <th className="px-4 py-3">Crédito</th>
             </tr>
           </thead>
           <tbody>
@@ -101,6 +107,11 @@ export default function AdminClientesPage() {
                   <span className={`badge ${NIVEL_COLOR[c.nivel_fidelizacion]}`}>
                     <Trophy size={11} /> {c.nivel_fidelizacion} · {c.puntos} pts
                   </span>
+                </td>
+                <td className="px-4 py-3">
+                  <button onClick={() => setCreditoId(c.id)} className={`badge ${Number(c.saldo_credito) > 0 ? 'bg-red-50 text-red-600' : 'bg-mist-100 text-mist-500'}`}>
+                    <Wallet size={11} /> {Number(c.saldo_credito) > 0 ? `Debe ${formatoCOP.format(c.saldo_credito)}` : 'Ver crédito'}
+                  </button>
                 </td>
               </tr>
             ))}
@@ -123,10 +134,17 @@ export default function AdminClientesPage() {
               <span className="text-mist-500">{c.visitas} visitas · {c.puntos} pts</span>
               <span className="font-semibold text-ink-900">{formatoCOP.format(c.consumo_total)}</span>
             </div>
+            <button onClick={() => setCreditoId(c.id)} className={`mt-2 w-full badge justify-center py-2 ${Number(c.saldo_credito) > 0 ? 'bg-red-50 text-red-600' : 'bg-mist-100 text-mist-500'}`}>
+              <Wallet size={12} /> {Number(c.saldo_credito) > 0 ? `Debe ${formatoCOP.format(c.saldo_credito)}` : 'Ver crédito'}
+            </button>
           </div>
         ))}
         {clientes.length === 0 && <p className="py-8 text-center text-sm text-mist-500">No hay clientes con este filtro.</p>}
       </div>
+
+      {creditoId && (
+        <CreditoClienteModal clienteId={creditoId} onClose={() => setCreditoId(null)} onCambio={() => cargar(busqueda)} />
+      )}
 
       {modalAbierto && (
         <Modal title="Nuevo cliente" onClose={() => setModalAbierto(false)}>
@@ -152,6 +170,10 @@ export default function AdminClientesPage() {
             <div>
               <label className="mb-1.5 block text-xs font-semibold text-mist-500">Fecha de cumpleaños</label>
               <input type="date" className="input" value={form.fecha_cumpleanos} onChange={(e) => setForm({ ...form, fecha_cumpleanos: e.target.value })} />
+            </div>
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-mist-500">Cupo de crédito (opcional)</label>
+              <input type="number" min="0" inputMode="numeric" className="input" placeholder="Vacío = sin límite" value={form.cupo_credito} onChange={(e) => setForm({ ...form, cupo_credito: e.target.value })} />
             </div>
             <button type="submit" className="btn-primary w-full">Crear cliente</button>
           </form>

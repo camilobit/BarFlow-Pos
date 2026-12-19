@@ -4,7 +4,8 @@ export const pedidosApi = {
   listar: (params) => api.get('/pedidos', { params }).then((r) => r.data),
   obtener: (id) => api.get(`/pedidos/${id}`).then((r) => r.data),
   crear: (payload) => api.post('/pedidos', payload).then((r) => r.data),
-  agregarItems: (id, items, barra_destino_id) => api.post(`/pedidos/${id}/items`, { items, barra_destino_id }).then((r) => r.data),
+  agregarItems: (id, payload, barra_destino_id) =>
+    api.post(`/pedidos/${id}/items`, Array.isArray(payload) ? { items: payload, barra_destino_id } : { ...payload, barra_destino_id }).then((r) => r.data),
   quitarItem: (id, itemId) => api.delete(`/pedidos/${id}/items/${itemId}`).then((r) => r.data),
   anular: (id, barraId) => api.post(`/pedidos/${id}/anular`, { barra_id: barraId }).then((r) => r.data),
   avanzarPorBarra: (id, barraId) => api.patch(`/pedidos/${id}/avanzar-por-barra`, { barra_id: barraId }).then((r) => r.data),
@@ -79,6 +80,16 @@ export const clientesApi = {
   historial: (id) => api.get(`/clientes/${id}/historial`).then((r) => r.data),
   ranking: () => api.get('/clientes/ranking').then((r) => r.data),
   cumpleanos: () => api.get('/clientes/cumpleanos').then((r) => r.data),
+  credito: (id) => api.get(`/clientes/${id}/credito`).then((r) => r.data),
+  abonar: (id, payload) => api.post(`/clientes/${id}/abonos`, payload).then((r) => r.data),
+};
+
+export const combosApi = {
+  listar: (todos = false) => api.get('/combos', { params: todos ? { todos: 'true' } : {} }).then((r) => r.data),
+  crear: (payload) => api.post('/combos', payload).then((r) => r.data),
+  actualizar: (id, payload) => api.put(`/combos/${id}`, payload).then((r) => r.data),
+  cambiarEstado: (id, activo) => api.patch(`/combos/${id}/estado`, { activo }).then((r) => r.data),
+  eliminar: (id) => api.delete(`/combos/${id}`).then((r) => r.data),
 };
 
 export const dashboardApi = {

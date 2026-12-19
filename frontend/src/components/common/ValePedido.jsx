@@ -62,8 +62,9 @@ export default function ValePedido({ pedido, items, nombreBarra, nombreNegocio, 
           <div key={item.id} className="vale-item">
             <div className="vale-item-linea">
               <span className="vale-cant">{item.cantidad}</span>
-              <span className="vale-prod">{item.producto?.nombre}</span>
+              <span className="vale-prod">{item.producto?.nombre}{item.es_cortesia ? ' (CORTESÍA)' : ''}</span>
             </div>
+            {item.combo_nombre && <div className="vale-nota">» Combo: {item.combo_nombre}</div>}
             {item.observaciones && <div className="vale-nota">» {item.observaciones}</div>}
           </div>
         ))}

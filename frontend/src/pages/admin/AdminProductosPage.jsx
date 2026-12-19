@@ -11,7 +11,7 @@ import { SkeletonTabla } from '../../components/common/Skeleton.jsx';
 const formatoCOP = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 });
 
 const FORM_VACIO = {
-  nombre: '', precio: '', costo: '', categoria_id: '', barra_id: '',
+  nombre: '', precio: '', costo: '', categoria_id: '', barra_id: '', cortesia_producto_id: '',
   controla_inventario_unidad: false,
   tieneReceta: false,
   ingredientes: [], // [{ busqueda, insumo_id, cantidad }]
@@ -76,6 +76,7 @@ export default function AdminProductosPage() {
       costo: producto.costo || '',
       categoria_id: producto.categoria_id || '',
       barra_id: producto.barra_id || '',
+      cortesia_producto_id: producto.cortesia_producto_id || '',
       controla_inventario_unidad: porUnidad,
       tieneReceta: ingredientesExistentes.length > 0,
       ingredientes: ingredientesExistentes.length > 0 ? ingredientesExistentes : [],
@@ -222,6 +223,7 @@ export default function AdminProductosPage() {
         costo: Number(form.costo) || 0,
         categoria_id: form.categoria_id || null,
         barra_id: form.barra_id || null,
+        cortesia_producto_id: form.cortesia_producto_id || null,
         controla_inventario_unidad: form.controla_inventario_unidad,
         ...(ingredientesValidos && ingredientesValidos.length > 0 && { ingredientes: ingredientesValidos }),
       };
@@ -555,6 +557,16 @@ export default function AdminProductosPage() {
                 {barras.map((b) => <option key={b.id} value={b.id}>{b.nombre}</option>)}
               </select>
               <p className="mt-1 text-xs text-mist-500">A cuál barra le llega el pedido cuando alguien lo compra. No es lo mismo que la cantidad en inventario.</p>
+            </div>
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-mist-500">Cortesía incluida (opcional)</label>
+              <select className="input" value={form.cortesia_producto_id} onChange={(e) => setForm({ ...form, cortesia_producto_id: e.target.value })}>
+                <option value="">Ninguna</option>
+                {(productos || [])
+                  .filter((p) => p.activo !== false && p.id !== editando?.id)
+                  .map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}
+              </select>
+              <p className="mt-1 text-xs text-mist-500">Ej. una botella de aguardiente que sale con agua. La cortesía descuenta del inventario pero no se cobra.</p>
             </div>
             <button type="submit" className="btn-primary w-full">{editando ? 'Guardar cambios' : 'Crear producto'}</button>
           </form>

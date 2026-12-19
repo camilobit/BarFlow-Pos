@@ -16,6 +16,7 @@ import AdminProductosPage from './pages/admin/AdminProductosPage.jsx';
 import AdminInventarioPage from './pages/admin/AdminInventarioPage.jsx';
 import AdminCajaPage from './pages/admin/AdminCajaPage.jsx';
 import AdminPedidosPage from './pages/admin/AdminPedidosPage.jsx';
+import AdminCombosPage from './pages/admin/AdminCombosPage.jsx';
 import AdminClientesPage from './pages/admin/AdminClientesPage.jsx';
 import AdminEquipoPage from './pages/admin/AdminEquipoPage.jsx';
 import AdminNegociosPage from './pages/admin/AdminNegociosPage.jsx';
@@ -39,6 +40,15 @@ export default function App() {
         element={
           <ProtectedRoute roles={['barra', 'admin_negocio', 'super_admin']}>
             <BarraPage />
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
+        path="/barra/mesa/:mesaId"
+        element={
+          <ProtectedRoute roles={['barra', 'admin_negocio', 'super_admin']}>
+            <MeseroMesaDetalle />
           </ProtectedRoute>
         }
       />
@@ -80,6 +90,7 @@ export default function App() {
         <Route path="mesas" element={<SoloAdminNegocio><AdminMesasPage /></SoloAdminNegocio>} />
         <Route path="barras" element={<SoloAdminNegocio><AdminBarrasPage /></SoloAdminNegocio>} />
         <Route path="productos" element={<SoloAdminNegocio><AdminProductosPage /></SoloAdminNegocio>} />
+        <Route path="combos" element={<SoloAdminNegocio><AdminCombosPage /></SoloAdminNegocio>} />
         <Route path="inventario" element={<SoloAdminNegocio><AdminInventarioPage /></SoloAdminNegocio>} />
         <Route path="caja" element={<SoloAdminNegocio><AdminCajaPage /></SoloAdminNegocio>} />
         <Route path="pedidos" element={<SoloAdminNegocio><AdminPedidosPage /></SoloAdminNegocio>} />

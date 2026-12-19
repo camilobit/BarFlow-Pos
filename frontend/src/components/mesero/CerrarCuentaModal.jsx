@@ -1,7 +1,7 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { Plus, X } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { pedidosApi } from '../../services/endpoints.js';
+import { pedidosApi, clientesApi } from '../../services/endpoints.js';
 import { useAuth } from '../../contexts/AuthContext.jsx';
 import Modal from '../common/Modal.jsx';
 
@@ -10,6 +10,7 @@ const METODOS = [
   { valor: 'efectivo', etiqueta: 'Efectivo' },
   { valor: 'tarjeta', etiqueta: 'Tarjeta' },
   { valor: 'transferencia', etiqueta: 'Transferencia' },
+  { valor: 'credito', etiqueta: 'Crédito (fiado)' },
 ];
 
 function lineaVacia(metodo, monto = '') {
@@ -21,12 +22,42 @@ function lineaVacia(metodo, monto = '') {
 // productos de este pedido — el mesero ya NO puede elegir otra, el dinero
 // siempre va a la caja que despachó el pedido.
 export default function CerrarCuentaModal({ pedido, barras = [], barraSugerida, onClose, onSuccess }) {
-  const { negocioConfig } = useAuth();
+  const { negocioConfig, perfil } = useAuth();
+  const esAdmin = ['admin_negocio', 'super_admin'].includes(perfil?.rol);
+  const [clientes, setClientes] = useState([]);
+  const [clienteId, setClienteId] = useState(pedido.cliente_id || '');
+  const [busquedaCliente, setBusquedaCliente] = useState('');
+  const [nuevoCliente, setNuevoCliente] = useState(null); // { nombre, celular } mientras se crea uno al vuelo
+  const [creandoCliente, setCreandoCliente] = useState(false);
+  const [cupoExcedido, setCupoExcedido] = useState(false);
   const [propina, setPropina] = useState(0);
   const [descuento, setDescuento] = useState(0);
   const [nota, setNota] = useState('');
   const [pagos, setPagos] = useState([lineaVacia('efectivo')]);
   const [enviando, setEnviando] = useState(false);
+
+  const hayCredito = pagos.some((p) => p.metodo === 'credito');
+  useEffect(() => {
+    if (hayCredito && clientes.length === 0) clientesApi.listar().then(setClientes).catch(() => {});
+  }, [hayCredito, clientes.length]);
+  async function crearClienteRapido() {
+    if (!nuevoCliente?.nombre?.trim()) return toast.error('Escribe el nombre del cliente.');
+    setCreandoCliente(true);
+    try {
+      const creado = await clientesApi.crear({ nombre: nuevoCliente.nombre.trim(), celular: nuevoCliente.celular?.trim() || undefined });
+      setClientes((prev) => [{ ...creado, saldo_credito: 0 }, ...prev]);
+      setClienteId(creado.id);
+      setNuevoCliente(null);
+      setBusquedaCliente('');
+      toast.success('Cliente creado');
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setCreandoCliente(false);
+    }
+  }
+  const clienteSel = clientes.find((c) => c.id === clienteId);
+  const montoCredito = pagos.filter((p) => p.metodo === 'credito').reduce((s, p) => s + (Number(p.monto) || 0), 0);
 
   const barraId = barraSugerida || barras[0]?.id || '';
   const nombreBarra = barras.find((b) => b.id === barraId)?.nombre;
@@ -77,9 +108,16 @@ export default function CerrarCuentaModal({ pedido, barras = [], barraSugerida, 
       return;
     }
 
+    if (hayCredito && !clienteId) {
+      toast.error('Elige el cliente al que se le fía la cuenta.');
+      return;
+    }
+
     setEnviando(true);
     try {
       await pedidosApi.cerrarCuenta(pedido.id, {
+        cliente_id: hayCredito ? clienteId : undefined,
+        forzar_cupo: cupoExcedido || undefined,
         pagos: pagosValidos.map((p) => ({ metodo: p.metodo, monto: Number(p.monto) })),
         propina: Number(propina) || 0,
         descuento: Number(descuento) || 0,
@@ -89,6 +127,7 @@ export default function CerrarCuentaModal({ pedido, barras = [], barraSugerida, 
       toast.success('Cuenta cerrada. ¡Buen trabajo!');
       onSuccess();
     } catch (err) {
+      if (esAdmin && /cupo de crédito/i.test(err.message || '')) setCupoExcedido(true);
       toast.error(err.message);
     } finally {
       setEnviando(false);
@@ -171,6 +210,53 @@ export default function CerrarCuentaModal({ pedido, barras = [], barraSugerida, 
         </p>
       </div>
 
+      {hayCredito && (
+        <div className="mb-4 rounded-xl border border-gold-300 bg-gold-50 p-3">
+          <label className="label" htmlFor="cerrar-cuenta-cliente">Cliente que queda debiendo {formatoCOP.format(montoCredito)}</label>
+          <input
+            className="input mb-2 !py-2"
+            placeholder="Buscar cliente por nombre o celular…"
+            value={busquedaCliente}
+            onChange={(e) => setBusquedaCliente(e.target.value)}
+          />
+          <select id="cerrar-cuenta-cliente" className="select !py-2" value={clienteId} onChange={(e) => { setClienteId(e.target.value); setCupoExcedido(false); }}>
+            <option value="">Elige un cliente…</option>
+            {clientes
+              .filter((c) => !busquedaCliente || `${c.nombre} ${c.apellido || ''} ${c.celular || ''}`.toLowerCase().includes(busquedaCliente.toLowerCase()))
+              .map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.nombre} {c.apellido || ''} · debe {formatoCOP.format(c.saldo_credito || 0)}
+                </option>
+              ))}
+          </select>
+          {nuevoCliente ? (
+            <div className="mt-2 space-y-2 rounded-lg border border-gold-300 bg-white p-2.5">
+              <input className="input !py-2" placeholder="Nombre del cliente" value={nuevoCliente.nombre} onChange={(e) => setNuevoCliente({ ...nuevoCliente, nombre: e.target.value })} />
+              <input className="input !py-2" inputMode="tel" placeholder="Celular (para recordar el pago)" value={nuevoCliente.celular} onChange={(e) => setNuevoCliente({ ...nuevoCliente, celular: e.target.value })} />
+              <div className="flex gap-2">
+                <button type="button" className="btn-secondary flex-1" onClick={() => setNuevoCliente(null)}>Cancelar</button>
+                <button type="button" className="btn-primary flex-1" disabled={creandoCliente} onClick={crearClienteRapido}>{creandoCliente ? 'Creando…' : 'Crear y elegir'}</button>
+              </div>
+            </div>
+          ) : (
+            <button type="button" className="mt-2 text-xs font-semibold text-petrol-600" onClick={() => setNuevoCliente({ nombre: busquedaCliente, celular: '' })}>
+              + Cliente nuevo
+            </button>
+          )}
+          {clienteSel && clienteSel.cupo_credito !== null && clienteSel.cupo_credito !== undefined && (
+            <p className={`mt-2 text-xs ${(clienteSel.saldo_credito || 0) + montoCredito > clienteSel.cupo_credito ? 'font-semibold text-red-500' : 'text-mist-500'}`}>
+              Cupo: {formatoCOP.format(clienteSel.cupo_credito)} · quedaría debiendo {formatoCOP.format((clienteSel.saldo_credito || 0) + montoCredito)}
+            </p>
+          )}
+          {cupoExcedido && (
+            <p className="mt-2 rounded-lg bg-red-50 px-2.5 py-2 text-xs text-red-600">
+              Supera el cupo del cliente. Como administrador puedes autorizarlo: vuelve a confirmar y se fiará de todos modos.
+            </p>
+          )}
+          <p className="mt-2 text-xs text-mist-500">Este valor no entra a la caja: queda como deuda del cliente hasta que abone.</p>
+        </div>
+      )}
+
       <div className="mb-4 grid grid-cols-2 gap-3">
         <div>
           <label className="label" htmlFor="cerrar-cuenta-descuento">Descuento</label>
@@ -194,7 +280,7 @@ export default function CerrarCuentaModal({ pedido, barras = [], barraSugerida, 
       )}
 
       <button onClick={confirmar} disabled={enviando || !cuadra} className="btn-lg btn-gold w-full">
-        {enviando ? 'Procesando…' : `Confirmar pago · ${formatoCOP.format(totalFinal)}`}
+        {enviando ? 'Procesando…' : cupoExcedido ? 'Autorizar y fiar de todos modos' : `Confirmar pago · ${formatoCOP.format(totalFinal)}`}
       </button>
     </Modal>
   );

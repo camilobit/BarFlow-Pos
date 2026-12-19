@@ -74,6 +74,18 @@ export default function ReporteCierreCaja({ cajaId, onClose, permitirRevisar = f
               <p className="font-display text-sm font-bold text-ink-900">{formatoCOP.format(totales.propinas)}</p>
             </div>
           </div>
+          {(Number(totales.creditoOtorgado) > 0 || Number(totales.abonosCredito) > 0) && (
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              <div className="rounded-xl bg-gold-50 p-3">
+                <p className="text-xs text-mist-500">Vendido a crédito (no cobrado)</p>
+                <p className="font-display text-sm font-bold text-ink-900">{formatoCOP.format(totales.creditoOtorgado || 0)}</p>
+              </div>
+              <div className="rounded-xl bg-mist-50 p-3">
+                <p className="text-xs text-mist-500">Abonos de crédito recibidos</p>
+                <p className="font-display text-sm font-bold text-ink-900">{formatoCOP.format(totales.abonosCredito || 0)}</p>
+              </div>
+            </div>
+          )}
           {caja.cerrada_at && (
             <div className="mt-2 flex items-center justify-between rounded-xl bg-mist-50 p-3 text-sm">
               <span className="text-mist-500">Efectivo contado vs. esperado</span>

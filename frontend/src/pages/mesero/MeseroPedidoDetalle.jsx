@@ -2,11 +2,13 @@ import { useEffect, useState, useCallback, useMemo } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { ArrowLeft, Plus, Minus, Send, Receipt, ShoppingCart, X, Search, PackageSearch } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { pedidosApi, productosApi, barrasApi } from '../../services/endpoints.js';
+import { pedidosApi, productosApi, barrasApi, combosApi } from '../../services/endpoints.js';
 import { useAuth } from '../../contexts/AuthContext.jsx';
 import { useRealtimeTable } from '../../hooks/useRealtimeTable.js';
+import { agruparItemsPedido, estadoDeGrupo } from '../../utils/agruparItems.js';
 import LoadingScreen from '../../components/common/LoadingScreen.jsx';
 import EmptyState from '../../components/common/EmptyState.jsx';
+import ComboModal from '../../components/mesero/ComboModal.jsx';
 import CerrarCuentaModal from '../../components/mesero/CerrarCuentaModal.jsx';
 
 const formatoCOP = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 });
@@ -44,6 +46,8 @@ export default function MeseroPedidoDetalle() {
   // una barra, ahí no hay nada que preguntar).
   const [barraDestino, setBarraDestino] = useState(esBarra ? (location.state?.barraId || perfil?.barra_id || '') : '');
   const [categoriaActiva, setCategoriaActiva] = useState(null);
+  const [combos, setCombos] = useState([]);
+  const [comboAbierto, setComboAbierto] = useState(null);
   const [busqueda, setBusqueda] = useState('');
   const [pedido, setPedido] = useState(null);
   const [referencia, setReferencia] = useState('');
@@ -54,15 +58,19 @@ export default function MeseroPedidoDetalle() {
   const [modalCierre, setModalCierre] = useState(false);
 
   const cargarTodo = useCallback(async () => {
-    const [prods, cats, brs] = await Promise.all([
+    const [prods, cats, brs, cmbs] = await Promise.all([
       productosApi.listar({ activos: true }),
       productosApi.categorias(),
       barrasApi.listar(),
+      combosApi.listar().catch(() => []), // si la migración de combos aún no corrió, el resto sigue funcionando
     ]);
+    const usables = cmbs.filter((c) => c.grupos.every((g) => g.opciones.some((o) => o.producto && o.producto.activo !== false)));
+    // Un combo cuyo espacio se quedó sin productos activos no se puede armar: se oculta.
+    setCombos(usables);
     setProductos(prods);
     setCategorias(cats);
     setBarras(brs);
-    if (cats.length) setCategoriaActiva((prev) => prev || cats[0].id);
+    setCategoriaActiva((prev) => (prev && !(prev === '__combos' && !usables.length) ? prev : (usables.length ? '__combos' : cats[0]?.id || null)));
     // Si el negocio solo tiene una barra, no hay nada que preguntar —
     // se envía sola, sin fricción extra para el mesero.
     if (!esBarra && brs.length === 1) setBarraDestino((prev) => prev || brs[0].id);
@@ -103,6 +111,21 @@ export default function MeseroPedidoDetalle() {
     });
   }
 
+  function agregarComboAlCarrito({ combo_id, selecciones }) {
+    const combo = combos.find((c) => c.id === combo_id);
+    const nombreDe = (pid) => productos.find((p) => p.id === pid)?.nombre || 'Producto';
+    const resumen = combo.grupos
+      .filter((g) => !g.es_cortesia)
+      .map((g) => selecciones.filter((s) => s.grupo_id === g.id).map((s) => `${s.cantidad} ${nombreDe(s.producto_id)}`).join(', '))
+      .filter(Boolean)
+      .join(' + ');
+    const cortesias = combo.grupos
+      .filter((g) => g.es_cortesia)
+      .flatMap((g) => selecciones.filter((s) => s.grupo_id === g.id).map((s) => nombreDe(s.producto_id)));
+    setCarrito((prev) => [...prev, { esCombo: true, combo_id, selecciones, nombre: combo.nombre, precio: Number(combo.precio), cantidad: 1, resumen, cortesias }]);
+    setComboAbierto(null);
+  }
+
   const totalCarrito = useMemo(() => carrito.reduce((sum, i) => sum + i.precio * i.cantidad, 0), [carrito]);
 
   async function enviarPedido() {
@@ -112,12 +135,13 @@ export default function MeseroPedidoDetalle() {
     }
     setEnviando(true);
     try {
-      const items = carrito.map((i) => ({ producto_id: i.producto_id, cantidad: i.cantidad, observaciones: i.observaciones || undefined }));
+      const items = carrito.filter((i) => !i.esCombo).map((i) => ({ producto_id: i.producto_id, cantidad: i.cantidad, observaciones: i.observaciones || undefined }));
+      const combosPedido = carrito.filter((i) => i.esCombo).map((i) => ({ combo_id: i.combo_id, selecciones: i.selecciones }));
       let actualizado;
       if (pedido) {
-        actualizado = await pedidosApi.agregarItems(pedido.id, items, barraDestino || undefined);
+        actualizado = await pedidosApi.agregarItems(pedido.id, { items, combos: combosPedido }, barraDestino || undefined);
       } else {
-        actualizado = await pedidosApi.crear({ referencia_mesa: referencia || null, observaciones: nota || undefined, items, barra_destino_id: barraDestino || undefined });
+        actualizado = await pedidosApi.crear({ referencia_mesa: referencia || null, observaciones: nota || undefined, items, combos: combosPedido, barra_destino_id: barraDestino || undefined });
         // Actualiza la URL a /mesero/pedido/<id-real> sin recargar la página
         window.history.replaceState(null, '', `/mesero/pedido/${actualizado.id}`);
       }
@@ -143,9 +167,13 @@ export default function MeseroPedidoDetalle() {
   if (cargando) return <LoadingScreen label="Cargando catálogo…" />;
 
   const buscando = busqueda.trim().length > 0;
+  const texto = busqueda.trim().toLowerCase();
   const productosFiltrados = buscando
-    ? productos.filter((p) => p.nombre.toLowerCase().includes(busqueda.trim().toLowerCase()))
-    : productos.filter((p) => p.categoria_id === categoriaActiva);
+    ? productos.filter((p) => p.nombre.toLowerCase().includes(texto))
+    : categoriaActiva === '__combos' ? [] : productos.filter((p) => p.categoria_id === categoriaActiva);
+  const combosVisibles = buscando
+    ? combos.filter((c) => c.nombre.toLowerCase().includes(texto))
+    : categoriaActiva === '__combos' ? combos : [];
   const totalPedido = pedido?.subtotal || 0;
 
   return (
@@ -206,6 +234,18 @@ export default function MeseroPedidoDetalle() {
       {/* Categorías (ocultas mientras se busca, para no confundir) */}
       {!buscando && (
         <div className="flex gap-2 overflow-x-auto border-b border-mist-200 bg-white px-4 py-3" role="tablist" aria-label="Categorías">
+          {combos.length > 0 && (
+            <button
+              role="tab"
+              aria-selected={categoriaActiva === '__combos'}
+              onClick={() => setCategoriaActiva('__combos')}
+              className={`shrink-0 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+                categoriaActiva === '__combos' ? 'bg-gold-500 text-ink-950' : 'bg-gold-100 text-ink-800'
+              }`}
+            >
+              Combos
+            </button>
+          )}
           {categorias.map((c) => (
             <button
               key={c.id}
@@ -223,13 +263,26 @@ export default function MeseroPedidoDetalle() {
       )}
 
       <main className="flex-1 overflow-y-auto px-4 py-4">
-        {productosFiltrados.length === 0 ? (
+        {productosFiltrados.length === 0 && combosVisibles.length === 0 ? (
           <EmptyState
             icono={PackageSearch}
             titulo={buscando ? `Sin resultados para "${busqueda}"` : 'Sin productos en esta categoría'}
           />
         ) : (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            {combosVisibles.map((c) => (
+              <button
+                key={c.id}
+                onClick={() => setComboAbierto(c)}
+                className="card-tap flex min-h-[72px] flex-col items-start gap-1 border-2 border-gold-400 bg-gold-50 p-3.5"
+              >
+                <span className="text-[11px] font-semibold text-mist-500">
+                  {c.grupos.map((g) => `${g.cantidad} ${g.es_cortesia ? 'cortesía' : g.nombre.toLowerCase()}`).join(' · ')}
+                </span>
+                <span className="text-sm font-bold text-ink-900">{c.nombre}</span>
+                <span className="text-xs font-bold text-petrol-600">{formatoCOP.format(c.precio)}</span>
+              </button>
+            ))}
             {productosFiltrados.map((p) => (
               <button
                 key={p.id}
@@ -238,6 +291,11 @@ export default function MeseroPedidoDetalle() {
               >
                 <span className="text-sm font-semibold text-ink-900">{p.nombre}</span>
                 <span className="text-xs font-medium text-petrol-600">{formatoCOP.format(p.precio)}</span>
+                {p.cortesia_producto_id && (
+                  <span className="text-[11px] font-semibold text-emerald-600">
+                    Sale con {productos.find((x) => x.id === p.cortesia_producto_id)?.nombre?.toLowerCase() || 'cortesía'}
+                  </span>
+                )}
               </button>
             ))}
           </div>
@@ -247,19 +305,23 @@ export default function MeseroPedidoDetalle() {
           <div className="mt-6">
             <h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-mist-400">En preparación / enviados</h3>
             <div className="space-y-2">
-              {pedido.items.map((it) => (
-                <div key={it.id} className="card flex items-center justify-between p-3">
-                  <div>
-                    <p className="text-sm font-semibold text-ink-900">{it.cantidad}× {it.producto?.nombre}</p>
-                    <p className="text-xs capitalize text-mist-500">{it.estado}</p>
+              {agruparItemsPedido(pedido.items).map((g) => (
+                <div key={g.key} className="card flex items-center justify-between p-3">
+                  <div className="pr-2">
+                    <p className="text-sm font-semibold text-ink-900">{g.titulo}</p>
+                    {g.detalle.length > 0 && <p className="text-xs text-mist-500">{g.detalle.join(' · ')}</p>}
+                    {g.cortesias.length > 0 && (
+                      <p className="text-xs font-semibold text-emerald-600">+ {g.cortesias.join(', ')} (cortesía)</p>
+                    )}
+                    <p className="text-xs capitalize text-mist-500">{estadoDeGrupo(g.items)}</p>
                   </div>
                   <div className="flex items-center gap-3">
-                    <span className="text-sm font-semibold">{formatoCOP.format(it.cantidad * it.precio_unitario)}</span>
-                    {it.estado === 'pendiente' && (
+                    <span className="text-sm font-semibold">{formatoCOP.format(g.total)}</span>
+                    {g.items.every((i) => i.estado === 'pendiente') && (
                       <button
-                        onClick={() => quitarItemPedido(it.id)}
+                        onClick={() => quitarItemPedido(g.items[0].id)}
                         className="btn-icon-danger"
-                        aria-label={`Quitar ${it.producto?.nombre} del pedido`}
+                        aria-label={`Quitar ${g.titulo} del pedido`}
                       >
                         <X size={16} />
                       </button>
@@ -294,7 +356,23 @@ export default function MeseroPedidoDetalle() {
           <div className="mb-2 flex max-h-32 flex-col gap-1.5 overflow-y-auto">
             {carrito.map((item, idx) => (
               <div key={idx} className="flex items-center justify-between text-sm">
-                <span className="text-ink-800">{item.nombre}</span>
+                <span className="pr-2 text-ink-800">
+                  {item.nombre}
+                  {item.esCombo && (
+                    <span className="block text-xs text-mist-500">
+                      {item.resumen}{item.cortesias.length > 0 && <span className="font-semibold text-emerald-600"> · + {item.cortesias.join(', ')} cortesía</span>}
+                    </span>
+                  )}
+                </span>
+                {item.esCombo ? (
+                  <button
+                    onClick={() => cambiarCantidad(idx, -1)}
+                    className="flex h-9 w-9 items-center justify-center rounded-lg bg-mist-100 text-ink-800 active:scale-95"
+                    aria-label={`Quitar ${item.nombre}`}
+                  >
+                    <X size={15} />
+                  </button>
+                ) : (
                 <div className="flex items-center gap-1.5">
                   <button
                     onClick={() => cambiarCantidad(idx, -1)}
@@ -312,6 +390,7 @@ export default function MeseroPedidoDetalle() {
                     <Plus size={15} />
                   </button>
                 </div>
+                )}
               </div>
             ))}
           </div>
@@ -337,6 +416,10 @@ export default function MeseroPedidoDetalle() {
         <div className="flex items-center justify-center gap-2 border-t border-mist-200 bg-white px-4 py-4 text-sm text-mist-500">
           <ShoppingCart size={16} /> Toca un producto para iniciar el pedido
         </div>
+      )}
+
+      {comboAbierto && (
+        <ComboModal combo={comboAbierto} productos={productos} onConfirm={agregarComboAlCarrito} onClose={() => setComboAbierto(null)} />
       )}
 
       {modalCierre && pedido && (

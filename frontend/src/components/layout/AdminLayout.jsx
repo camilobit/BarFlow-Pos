@@ -2,7 +2,7 @@ import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { useState } from 'react';
 import {
   LayoutDashboard, Grid3x3, Package, Boxes, Wallet, Users, UserCog, Building2,
-  LogOut, Martini, KeyRound, X, MoreHorizontal, User, Receipt,
+  LogOut, Martini, KeyRound, X, MoreHorizontal, User, Receipt, Layers,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext.jsx';
 import CambiarPasswordModal from '../common/CambiarPasswordModal.jsx';
@@ -15,6 +15,7 @@ const NAV_ADMIN_NEGOCIO = [
   { to: '/admin/mesas', label: 'Mesas', icon: Grid3x3 },
   { to: '/admin/barras', label: 'Barras', icon: Martini },
   { to: '/admin/productos', label: 'Productos', icon: Package },
+  { to: '/admin/combos', label: 'Combos', icon: Layers },
   { to: '/admin/inventario', label: 'Inventario', icon: Boxes },
   { to: '/admin/caja', label: 'Caja', icon: Wallet },
   { to: '/admin/pedidos', label: 'Pedidos', icon: Receipt },

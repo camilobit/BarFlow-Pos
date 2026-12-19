@@ -9,6 +9,7 @@ import negociosRoutes from '../modules/negocios/negocios.routes.js';
 import usuariosRoutes from '../modules/usuarios/usuarios.routes.js';
 import notificacionesRoutes from '../modules/notificaciones/notificaciones.routes.js';
 import barrasRoutes from '../modules/barras/barras.routes.js';
+import combosRoutes from '../modules/combos/combos.routes.js';
 import { response } from '../utils/response.utils.js';
 
 const router = Router();
@@ -25,5 +26,6 @@ router.use('/negocios', negociosRoutes);
 router.use('/usuarios', usuariosRoutes);
 router.use('/notificaciones', notificacionesRoutes);
 router.use('/barras', barrasRoutes);
+router.use('/combos', combosRoutes);
 
 export default router;
