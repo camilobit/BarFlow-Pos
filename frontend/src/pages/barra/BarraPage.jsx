@@ -498,7 +498,7 @@ export default function BarraPage() {
           </button>
         )}
         <button onClick={() => setTab('cartera')} className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${tab === 'cartera' ? 'bg-petrol-600 text-white' : 'text-mist-400 hover:bg-ink-800'}`}>
-          Cartera
+          Clientes
         </button>
         <button onClick={() => setTab('caja')} className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${tab === 'caja' ? 'bg-petrol-600 text-white' : 'text-mist-400 hover:bg-ink-800'}`}>
           Caja

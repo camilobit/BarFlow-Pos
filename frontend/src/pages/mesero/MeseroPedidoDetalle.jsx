@@ -2,12 +2,13 @@ import { useEffect, useState, useCallback, useMemo } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { ArrowLeft, Plus, Minus, Send, Receipt, ShoppingCart, X, Search, PackageSearch } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { pedidosApi, productosApi, barrasApi, combosApi } from '../../services/endpoints.js';
+import { pedidosApi, productosApi, barrasApi, combosApi, mesasApi } from '../../services/endpoints.js';
 import { useAuth } from '../../contexts/AuthContext.jsx';
 import { useRealtimeTable } from '../../hooks/useRealtimeTable.js';
 import { agruparItemsPedido, estadoDeGrupo } from '../../utils/agruparItems.js';
 import LoadingScreen from '../../components/common/LoadingScreen.jsx';
 import EmptyState from '../../components/common/EmptyState.jsx';
+import Modal from '../../components/common/Modal.jsx';
 import ComboModal from '../../components/mesero/ComboModal.jsx';
 import CerrarCuentaModal from '../../components/mesero/CerrarCuentaModal.jsx';
 
@@ -30,7 +31,8 @@ export default function MeseroPedidoDetalle() {
   const { pedidoId } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
-  const { perfil } = useAuth();
+  const { perfil, negocioConfig } = useAuth();
+  const modoFijo = negocioConfig?.modo_mesas === 'fijo';
   const esNuevo = pedidoId === 'nuevo';
   // La barra reutiliza esta misma pantalla ("exactamente el mismo
   // proceso que hace un mesero") — solo cambia a dónde vuelve al salir.
@@ -50,7 +52,12 @@ export default function MeseroPedidoDetalle() {
   const [comboAbierto, setComboAbierto] = useState(null);
   const [busqueda, setBusqueda] = useState('');
   const [pedido, setPedido] = useState(null);
-  const [referencia, setReferencia] = useState('');
+  const [referencia, setReferencia] = useState(location.state?.cliente ? `${location.state.cliente.nombre} ${location.state.cliente.apellido || ''}`.trim() : '');
+  const [clienteId, setClienteId] = useState(location.state?.cliente?.id || null); // cliente conocido (viene de la ficha del cliente)
+  const [mesasLibres, setMesasLibres] = useState([]);
+  const [mesaElegida, setMesaElegida] = useState(''); // al crear el pedido (opcional)
+  const [modalMesa, setModalMesa] = useState(false);
+  const [asignando, setAsignando] = useState(false);
   const [nota, setNota] = useState('');
   const [carrito, setCarrito] = useState([]);
   const [cargando, setCargando] = useState(true);
@@ -75,6 +82,9 @@ export default function MeseroPedidoDetalle() {
     // se envía sola, sin fricción extra para el mesero.
     if (!esBarra && brs.length === 1) setBarraDestino((prev) => prev || brs[0].id);
 
+    if (modoFijo) {
+      mesasApi.listar().then((l) => setMesasLibres(l.filter((m) => m.estado === 'libre' || m.estado === 'reservada'))).catch(() => {});
+    }
     if (!esNuevo) {
       const data = await pedidosApi.obtener(pedidoId);
       setPedido(data);
@@ -82,7 +92,7 @@ export default function MeseroPedidoDetalle() {
       setNota(data.observaciones || '');
     }
     setCargando(false);
-  }, [pedidoId, esNuevo]);
+  }, [pedidoId, esNuevo, modoFijo]);
 
   useEffect(() => { cargarTodo(); }, [cargarTodo]);
 
@@ -141,7 +151,7 @@ export default function MeseroPedidoDetalle() {
       if (pedido) {
         actualizado = await pedidosApi.agregarItems(pedido.id, { items, combos: combosPedido }, barraDestino || undefined);
       } else {
-        actualizado = await pedidosApi.crear({ referencia_mesa: referencia || null, observaciones: nota || undefined, items, combos: combosPedido, barra_destino_id: barraDestino || undefined });
+        actualizado = await pedidosApi.crear({ mesa_id: mesaElegida || null, cliente_id: clienteId || null, referencia_mesa: referencia || null, observaciones: nota || undefined, items, combos: combosPedido, barra_destino_id: barraDestino || undefined });
         // Actualiza la URL a /mesero/pedido/<id-real> sin recargar la página
         window.history.replaceState(null, '', `/mesero/pedido/${actualizado.id}`);
       }
@@ -152,6 +162,21 @@ export default function MeseroPedidoDetalle() {
       toast.error(err.message);
     } finally {
       setEnviando(false);
+    }
+  }
+
+  async function asignarMesa(mesaId) {
+    if (!pedido) return;
+    setAsignando(true);
+    try {
+      setPedido(await pedidosApi.cambiarMesa(pedido.id, mesaId));
+      setModalMesa(false);
+      mesasApi.listar().then((l) => setMesasLibres(l.filter((m) => m.estado === 'libre' || m.estado === 'reservada'))).catch(() => {});
+      toast.success('Mesa asignada');
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setAsignando(false);
     }
   }
 
@@ -185,16 +210,41 @@ export default function MeseroPedidoDetalle() {
           </button>
           <div className="flex-1">
             <h1 className="font-display text-base font-bold text-ink-900">
-              {pedido ? (pedido.referencia_mesa || 'Pedido') : 'Nuevo pedido'}
+              {pedido ? (pedido.mesa?.nombre || pedido.referencia_mesa || 'Pedido') : 'Nuevo pedido'}
             </h1>
-            {pedido && <p className="text-xs text-mist-500">#{pedido.id.slice(0, 8)} · {pedido.estado}</p>}
+            {pedido && (
+              <p className="text-xs text-mist-500">
+                #{pedido.id.slice(0, 8)} · {pedido.estado}
+                {pedido.mesa?.nombre && pedido.referencia_mesa ? ` · ${pedido.referencia_mesa}` : ''}
+                {pedido.cliente?.nombre ? ` · ${pedido.cliente.nombre}` : ''}
+              </p>
+            )}
           </div>
+          {pedido && modoFijo && !['pagado', 'cancelado'].includes(pedido.estado) && (
+            <button onClick={() => setModalMesa(true)} className="btn-secondary !px-3 !py-1.5 text-xs">
+              {pedido.mesa_id ? 'Cambiar mesa' : 'Asignar mesa'}
+            </button>
+          )}
         </div>
+
+        {!pedido && modoFijo && (
+          <select className="select mt-3" value={mesaElegida} onChange={(e) => setMesaElegida(e.target.value)} aria-label="Mesa">
+            <option value="">Sin mesa (mostrador / para llevar)</option>
+            {mesasLibres.map((m) => <option key={m.id} value={m.id}>{m.nombre} · {m.zona}</option>)}
+          </select>
+        )}
+
+        {!pedido && clienteId && (
+          <div className="mt-3 flex items-center justify-between rounded-xl bg-gold-50 px-3 py-2 text-sm text-ink-900">
+            <span>Cliente: <strong>{referencia || 'seleccionado'}</strong></span>
+            <button type="button" className="text-xs font-semibold text-petrol-600" onClick={() => setClienteId(null)}>Quitar</button>
+          </div>
+        )}
 
         {!pedido && (
           <input
             className="input mt-3"
-            placeholder="Referencia (ej. Mesa 5, Terraza, Juan) — opcional"
+            placeholder="Referencia: nombre del cliente o una nota (ej. Juan, Terraza) — opcional"
             value={referencia}
             onChange={(e) => setReferencia(e.target.value)}
           />
@@ -420,6 +470,23 @@ export default function MeseroPedidoDetalle() {
 
       {comboAbierto && (
         <ComboModal combo={comboAbierto} productos={productos} onConfirm={agregarComboAlCarrito} onClose={() => setComboAbierto(null)} />
+      )}
+
+      {modalMesa && pedido && (
+        <Modal title={pedido.mesa_id ? 'Cambiar de mesa' : 'Asignar mesa'} onClose={() => setModalMesa(false)}>
+          {mesasLibres.length === 0 ? (
+            <p className="py-4 text-center text-sm text-mist-500">No hay mesas libres en este momento.</p>
+          ) : (
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              {mesasLibres.map((m) => (
+                <button key={m.id} disabled={asignando} onClick={() => asignarMesa(m.id)} className="card-tap flex flex-col items-start p-3 text-left">
+                  <span className="font-display text-sm font-bold text-ink-900">{m.nombre}</span>
+                  <span className="text-xs text-mist-500">{m.zona} · {m.capacidad} pers.</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </Modal>
       )}
 
       {modalCierre && pedido && (

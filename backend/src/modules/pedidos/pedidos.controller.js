@@ -94,7 +94,7 @@ export const actualizarEstadoItem = asyncHandler(async (req, res) => {
 });
 
 export const cambiarMesa = asyncHandler(async (req, res) => {
-  const pedido = await pedidosService.cambiarMesaPedido(req.params.id, req.body.mesa_id);
+  const pedido = await pedidosService.cambiarMesaPedido(req.usuario.negocio_id, req.params.id, req.body.mesa_id);
   return response.success(res, pedido, 'Mesa actualizada');
 });
 

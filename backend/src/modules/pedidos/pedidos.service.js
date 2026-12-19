@@ -426,10 +426,38 @@ async function sincronizarEstadoPedido(pedidoId) {
   }
 }
 
-export async function cambiarMesaPedido(pedidoId, mesaId) {
+// Asigna o cambia la mesa de un pedido abierto (ej. alguien que compró en el
+// mostrador y luego decide sentarse). La mesa destino debe estar libre o
+// reservada, para no mezclar dos cuentas en una mesa; la mesa anterior, si
+// ya no tiene otra cuenta abierta, queda libre.
+export async function cambiarMesaPedido(negocioId, pedidoId, mesaId) {
+  if (!mesaId) throw new AppError('Elige la mesa.', 422);
+  const { data: pedido } = await supabaseAdmin
+    .from('pedidos').select('id, negocio_id, estado, mesa_id').eq('id', pedidoId).eq('negocio_id', negocioId).maybeSingle();
+  if (!pedido) throw new AppError('Pedido no encontrado.', 404);
+  if (['pagado', 'cancelado'].includes(pedido.estado)) throw new AppError('Este pedido ya está cerrado.', 409);
+  if (pedido.mesa_id === mesaId) return obtenerPedidoPorId(pedidoId);
+
+  const { data: mesa } = await supabaseAdmin
+    .from('mesas').select('id, nombre, estado').eq('id', mesaId).eq('negocio_id', negocioId).maybeSingle();
+  if (!mesa) throw new AppError('La mesa no existe.', 404);
+  const { count } = await supabaseAdmin
+    .from('pedidos').select('id', { count: 'exact', head: true })
+    .eq('negocio_id', negocioId).eq('mesa_id', mesaId).in('estado', ['pendiente', 'preparando', 'listo', 'entregado']);
+  if (count > 0 || mesa.estado === 'ocupada') {
+    throw new AppError(`"${mesa.nombre}" ya tiene una cuenta abierta. Elige una mesa libre.`, 409);
+  }
+
   const { error } = await supabaseAdmin.from('pedidos').update({ mesa_id: mesaId }).eq('id', pedidoId);
   if (error) throw new AppError('No se pudo cambiar la mesa.', 500, error.message);
   await supabaseAdmin.from('mesas').update({ estado: 'ocupada' }).eq('id', mesaId);
+
+  if (pedido.mesa_id) {
+    const { count: otros } = await supabaseAdmin
+      .from('pedidos').select('id', { count: 'exact', head: true })
+      .eq('mesa_id', pedido.mesa_id).in('estado', ['pendiente', 'preparando', 'listo', 'entregado']);
+    if (!otros) await supabaseAdmin.from('mesas').update({ estado: 'libre' }).eq('id', pedido.mesa_id);
+  }
   return obtenerPedidoPorId(pedidoId);
 }
 

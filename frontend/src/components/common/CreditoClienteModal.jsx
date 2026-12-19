@@ -12,7 +12,7 @@ const fecha = (iso) => new Date(iso).toLocaleString('es-CO', { day: '2-digit', m
 // fechas), los abonos, y el registro de nuevos abonos. La usan Admin y Barra.
 // `barraId`: caja de la barra que recibe el abono (solo cuando lo registra
 // un cajero). El administrador puede registrar abonos sin caja abierta.
-export default function CreditoClienteModal({ clienteId, barraId = null, onClose, onCambio }) {
+export default function CreditoClienteModal({ clienteId, barraId = null, resumen = null, onCrearPedido = null, onClose, onCambio }) {
   const { perfil } = useAuth();
   const esAdmin = ['admin_negocio', 'super_admin'].includes(perfil?.rol);
   const [editandoCupo, setEditandoCupo] = useState(false);
@@ -92,6 +92,18 @@ export default function CreditoClienteModal({ clienteId, barraId = null, onClose
           )}
         </div>
       </div>
+
+      {resumen && (
+        <div className="mb-4 grid grid-cols-3 gap-2 text-center text-xs">
+          <div className="rounded-xl bg-mist-50 p-2"><p className="text-mist-500">Visitas</p><p className="font-display text-base font-bold text-ink-900">{resumen.visitas || 0}</p></div>
+          <div className="rounded-xl bg-mist-50 p-2"><p className="text-mist-500">Ha consumido</p><p className="font-display text-base font-bold text-ink-900">{formatoCOP.format(resumen.consumo_total || 0)}</p></div>
+          <div className="rounded-xl bg-mist-50 p-2"><p className="text-mist-500">Contacto</p><p className="truncate font-semibold text-ink-900">{resumen.celular || resumen.correo || '—'}</p></div>
+        </div>
+      )}
+
+      {onCrearPedido && (
+        <button type="button" onClick={onCrearPedido} className="btn-gold mb-4 w-full">Crear pedido para {cliente.nombre}</button>
+      )}
 
       {editandoCupo && (
         <form onSubmit={guardarCupo} className="mb-4 flex gap-2">
