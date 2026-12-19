@@ -192,13 +192,19 @@ export default function MeseroPedidoDetalle() {
   if (cargando) return <LoadingScreen label="Cargando catálogo…" />;
 
   const buscando = busqueda.trim().length > 0;
+  // Una sola pestaña "Combos": junta los combos armables y los productos de una
+  // categoría llamada "Combos" (combos fijos), si el negocio la tiene.
+  const catCombos = categorias.find((c) => c.nombre.trim().toLowerCase() === 'combos');
+  const hayPestanaCombos = combos.length > 0 || !!catCombos;
+  const activa = catCombos && categoriaActiva === catCombos.id ? '__combos' : categoriaActiva;
+  const categoriasVisibles = categorias.filter((c) => c !== catCombos);
   const texto = busqueda.trim().toLowerCase();
   const productosFiltrados = buscando
     ? productos.filter((p) => p.nombre.toLowerCase().includes(texto))
-    : categoriaActiva === '__combos' ? [] : productos.filter((p) => p.categoria_id === categoriaActiva);
+    : activa === '__combos' ? productos.filter((p) => catCombos && p.categoria_id === catCombos.id) : productos.filter((p) => p.categoria_id === activa);
   const combosVisibles = buscando
     ? combos.filter((c) => c.nombre.toLowerCase().includes(texto))
-    : categoriaActiva === '__combos' ? combos : [];
+    : activa === '__combos' ? combos : [];
   const totalPedido = pedido?.subtotal || 0;
 
   return (
@@ -284,26 +290,26 @@ export default function MeseroPedidoDetalle() {
       {/* Categorías (ocultas mientras se busca, para no confundir) */}
       {!buscando && (
         <div className="flex gap-2 overflow-x-auto border-b border-mist-200 bg-white px-4 py-3" role="tablist" aria-label="Categorías">
-          {combos.length > 0 && (
+          {hayPestanaCombos && (
             <button
               role="tab"
-              aria-selected={categoriaActiva === '__combos'}
+              aria-selected={activa === '__combos'}
               onClick={() => setCategoriaActiva('__combos')}
               className={`shrink-0 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
-                categoriaActiva === '__combos' ? 'bg-gold-500 text-ink-950' : 'bg-gold-100 text-ink-800'
+                activa === '__combos' ? 'bg-gold-500 text-ink-950' : 'bg-gold-100 text-ink-800'
               }`}
             >
               Combos
             </button>
           )}
-          {categorias.map((c) => (
+          {categoriasVisibles.map((c) => (
             <button
               key={c.id}
               role="tab"
-              aria-selected={categoriaActiva === c.id}
+              aria-selected={activa === c.id}
               onClick={() => setCategoriaActiva(c.id)}
               className={`shrink-0 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
-                categoriaActiva === c.id ? 'bg-petrol-600 text-white' : 'bg-mist-100 text-ink-800'
+                activa === c.id ? 'bg-petrol-600 text-white' : 'bg-mist-100 text-ink-800'
               }`}
             >
               {c.nombre}

@@ -157,13 +157,19 @@ export default function MeseroMesaDetalle() {
 
   if (cargando) return <LoadingScreen />;
 
+  // Una sola pestaña "Combos": junta los combos armables y los productos de una
+  // categoría llamada "Combos" (combos fijos), si el negocio la tiene.
+  const catCombos = categorias.find((c) => c.nombre.trim().toLowerCase() === 'combos');
+  const hayPestanaCombos = combos.length > 0 || !!catCombos;
+  const activa = catCombos && categoriaActiva === catCombos.id ? '__combos' : categoriaActiva;
+  const categoriasVisibles = categorias.filter((c) => c !== catCombos);
   const texto = busqueda.trim().toLowerCase();
   const productosFiltrados = texto
     ? productos.filter((p) => p.nombre.toLowerCase().includes(texto))
-    : categoriaActiva === '__combos' ? [] : productos.filter((p) => p.categoria_id === categoriaActiva);
+    : activa === '__combos' ? productos.filter((p) => catCombos && p.categoria_id === catCombos.id) : productos.filter((p) => p.categoria_id === activa);
   const combosVisibles = texto
     ? combos.filter((c) => c.nombre.toLowerCase().includes(texto))
-    : categoriaActiva === '__combos' ? combos : [];
+    : activa === '__combos' ? combos : [];
   const gruposPedido = agruparItemsPedido(pedido?.items || []);
   const totalPedido = pedido?.subtotal || 0;
 
@@ -203,22 +209,22 @@ export default function MeseroMesaDetalle() {
         </div>
       </div>
       <div className="flex gap-2 overflow-x-auto border-b border-mist-200 bg-white px-4 py-3">
-        {combos.length > 0 && (
+        {hayPestanaCombos && (
           <button
             onClick={() => { setCategoriaActiva('__combos'); setBusqueda(''); }}
             className={`shrink-0 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
-              !texto && categoriaActiva === '__combos' ? 'bg-gold-500 text-ink-950' : 'bg-gold-100 text-ink-800'
+              !texto && activa === '__combos' ? 'bg-gold-500 text-ink-950' : 'bg-gold-100 text-ink-800'
             }`}
           >
             Combos
           </button>
         )}
-        {categorias.map((c) => (
+        {categoriasVisibles.map((c) => (
           <button
             key={c.id}
             onClick={() => { setCategoriaActiva(c.id); setBusqueda(''); }}
             className={`shrink-0 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
-              !texto && categoriaActiva === c.id ? 'bg-petrol-600 text-white' : 'bg-mist-100 text-ink-800'
+              !texto && activa === c.id ? 'bg-petrol-600 text-white' : 'bg-mist-100 text-ink-800'
             }`}
           >
             {c.nombre}
